@@ -11,8 +11,6 @@
   zramSwap.enable = true;
 
   shulker = {
-    # Deploy this retirement generation before enabling the new operator.
-    users.aegis.enable = false;
     users.conquerix.enable = true;
     system = {
       profiles.server.enable = true;
