@@ -88,6 +88,15 @@ sudo shulker-rebuild test --flake .#<host>
 sudo shulker-rebuild switch --flake .#<host>
 ```
 
+Shulker's legacy `aegis` name requires **two ordinary configuration deployments**:
+first `aegis-retirement` (operator disabled, inert `retired-aegis` 976:973), then
+`aegis-final` (operator 1100:1100). Do not skip the retirement deployment; the
+pinned NixOS reconciler warns and keeps an existing same-name UID/GID rather
+than changing it. No migration script or custom activation hook is used. See
+[Aegis fleet access provisioning](docs/wiki/operations/security-and-recovery.md#aegis-fleet-access-provisioning).
+Only Shulker deployment is currently approved; other-host configuration is not
+permission to activate it.
+
 On the first deployment of the wrapper, use
 `sudo nix run .#checked-rebuild -- switch --flake .#<host>`. Apply Darwin with
 `darwin-rebuild switch --flake .#herobrine`. Deployment is a live-impacting

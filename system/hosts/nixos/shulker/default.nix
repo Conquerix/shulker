@@ -4,11 +4,15 @@
   imports = [
     ./hardware.nix
     ./administrator.nix
+    ./retained-state.nix
+    ./retired-identity.nix
   ];
 
   zramSwap.enable = true;
 
   shulker = {
+    # Deploy this retirement generation before enabling the new operator.
+    users.aegis.enable = false;
     users.conquerix.enable = true;
     system = {
       profiles.server.enable = true;
@@ -57,7 +61,6 @@
         };
 
         agent-zero.enable = true;
-        openclaw = { enable = true; paused = true; };
         omniroute = {
           enable = true;
           impermanence = true;

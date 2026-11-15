@@ -24,6 +24,7 @@ let
   groups = [
     documentation.checks
     (import ./checks/host.nix context)
+    (import ./checks/aegis-access.nix context)
     (import ./checks/seafile-runtime.nix context)
     (import ./checks/seafile-operations.nix context)
     (import ./checks/seafile-docs.nix context)
