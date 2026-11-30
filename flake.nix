@@ -27,7 +27,7 @@
     };
     # Secrets management
     opnix = {
-      url = "github:conquerix/opnix";
+      url = "github:conquerix/opnix/e0305dfcb0a3423236d7320b34e59261f20f3c1c";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -100,7 +100,7 @@
                 ;
             };
             modules = [
-              ({ networking.hostName = host; })
+              ({ networking.hostName = if host == "shulker-old" then "shulker" else host; })
               ({ nixpkgs.overlays = [ outputs.overlays.default ]; })
               inputs.home-manager.nixosModules.home-manager
               inputs.impermanence.nixosModule

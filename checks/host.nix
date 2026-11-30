@@ -2,6 +2,7 @@
 {
   inputs,
   system,
+  self,
   pkgs,
   wardenConfig,
   services,
@@ -20,6 +21,8 @@ let
   sshdService = services.sshd;
   sshdKeygenService = services."sshd-keygen";
   storageBoxKnownHosts = wardenConfig.programs.ssh.knownHosts;
+  vps = self.nixosConfigurations.shulker.config;
+  vpsServices = vps.systemd.services;
 in
 {
   backup-ssh-host-key-contract =
@@ -57,6 +60,40 @@ in
     assert pkgs.lib.hasInfix "ssh-keygen" sshdService.preStart;
     assert pkgs.lib.hasInfix "public_key.tmp" sshdService.preStart;
     pkgs.runCommand "ssh-host-public-key-contract" { } ''
+      touch "$out"
+    '';
+
+  shulker-vps-contract =
+    assert vps.fileSystems."/".fsType == "tmpfs";
+    assert vps.fileSystems."/persist".fsType == "ext4";
+    assert vps.fileSystems."/nix".depends == [ "/persist" ];
+    assert vps.fileSystems."/boot".depends == [ "/persist" ];
+    assert vps.services.openssh.settings.PermitRootLogin == "no";
+    assert self.nixosConfigurations.shulker-old.config.networking.hostName == "shulker";
+    assert services.opnix-secrets.enable;
+    assert !(services ? opnix-sshd);
+    assert builtins.elem "opnix-sshd.service" vpsServices.sshd-keygen.after;
+    assert !(builtins.elem "opnix-sshd.service" vpsServices.sshd-keygen.requires);
+    assert vpsServices.beszel-agent.requires == [ "opnix-beszel-agent.service" ];
+    assert !(builtins.elem "opnix-beszel-agent.service" vpsServices.sshd-keygen.after);
+    assert
+      builtins.filter (pkgs.lib.hasPrefix "opnix-") (builtins.attrNames vpsServices) == [
+        "opnix-beszel-agent"
+        "opnix-sshd"
+      ];
+    assert builtins.all
+      (
+        name:
+        let
+          unit = vpsServices.${name};
+        in
+        unit.reloadIfChanged && unit.serviceConfig.ExecReload == unit.serviceConfig.ExecStart
+      )
+      [
+        "opnix-sshd"
+        "opnix-beszel-agent"
+      ];
+    pkgs.runCommand "shulker-vps-contract" { } ''
       touch "$out"
     '';
 

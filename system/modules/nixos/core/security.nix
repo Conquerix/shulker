@@ -12,6 +12,7 @@ let
     inherit opnix pkgs;
   };
   hostPrivateKey = config.services.onepassword-secrets.secrets.sshed25519HostKey.path;
+  hostKeyProvisioner = config.shulker.system.hostKeyProvisioner;
   repairHostPublicKey = ''
     private_key=${lib.escapeShellArg hostPrivateKey}
     public_key="$private_key.pub"
@@ -31,6 +32,13 @@ let
 in
 with lib;
 {
+  options.shulker.system.hostKeyProvisioner = mkOption {
+    type = types.str;
+    default = "opnix-secrets.service";
+    internal = true;
+    description = "Unit that provisions the configured SSH host key.";
+  };
+
   options.shulker.system.secretPreflight.schemas = mkOption {
     type = types.attrsOf (
       types.submodule {
@@ -92,32 +100,34 @@ with lib;
       opnix
     ];
 
-    systemd.services.opnix-secrets = {
-      requires = [ "network-online.target" ];
-      after = [ "network-online.target" ];
-      wants = [ "network-online.target" ];
-      unitConfig.RequiresMountsFor = "/var/lib/opnix";
-      # network-online.target regularly fires before DNS answers (NM reports
-      # the link up, resolution lags a few seconds) and opnix burns its 3
-      # attempts within ~10s, then waits RestartSec to retry. Hold the fetch
-      # until the 1Password endpoint actually resolves (bounded at ~60s), and
-      # shorten the retry from the module's 15min to 30s so a genuinely
-      # failed boot-time fetch recovers promptly. dig, not getent: opnix's
-      # resolver reads resolv.conf directly, while getent goes through
-      # NSS/nscd which can lag long after direct resolution already works
-      # (observed: getent still failing at +60s, opnix succeeding 3s later).
-      preStart = ''
-        for _ in $(${pkgs.coreutils}/bin/seq 20); do
-          if ${pkgs.dnsutils}/bin/dig +short +tries=1 +time=2 my.1password.com \
-            | ${pkgs.gnugrep}/bin/grep -q .; then
-            exit 0
-          fi
-          ${pkgs.coreutils}/bin/sleep 1
-        done
-        echo "DNS still not resolving my.1password.com after ~60s; letting opnix try anyway" >&2
-      '';
-      serviceConfig.RestartSec = lib.mkForce "30s";
-    };
+    systemd.services.opnix-secrets =
+      mkIf (!config.services.onepassword-secrets.systemdIntegration.groupByConsumer)
+        {
+          requires = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          unitConfig.RequiresMountsFor = "/var/lib/opnix";
+          # network-online.target regularly fires before DNS answers (NM reports
+          # the link up, resolution lags a few seconds) and opnix burns its 3
+          # attempts within ~10s, then waits RestartSec to retry. Hold the fetch
+          # until the 1Password endpoint actually resolves (bounded at ~60s), and
+          # shorten the retry from the module's 15min to 30s so a genuinely
+          # failed boot-time fetch recovers promptly. dig, not getent: opnix's
+          # resolver reads resolv.conf directly, while getent goes through
+          # NSS/nscd which can lag long after direct resolution already works
+          # (observed: getent still failing at +60s, opnix succeeding 3s later).
+          preStart = ''
+            for _ in $(${pkgs.coreutils}/bin/seq 20); do
+              if ${pkgs.dnsutils}/bin/dig +short +tries=1 +time=2 my.1password.com \
+                | ${pkgs.gnugrep}/bin/grep -q .; then
+                exit 0
+              fi
+              ${pkgs.coreutils}/bin/sleep 1
+            done
+            echo "DNS still not resolving my.1password.com after ~60s; letting opnix try anyway" >&2
+          '';
+          serviceConfig.RestartSec = lib.mkForce "30s";
+        };
 
     # sshd-keygen generates any *missing* configured host key — including the
     # opnix-provisioned one below. Unordered, it races opnix-secrets at boot
@@ -126,8 +136,8 @@ with lib;
     # opnix so it is a pure fallback for when 1Password is unreachable on a
     # host whose key was never provisioned (fresh install).
     systemd.services.sshd-keygen = {
-      after = [ "opnix-secrets.service" ];
-      wants = [ "opnix-secrets.service" ];
+      after = [ hostKeyProvisioner ];
+      wants = [ hostKeyProvisioner ];
       # keygen does not refresh an existing .pub file when OpNix replaces the
       # private key. Rebuild it atomically so SSH clients never offer a stale
       # public half when this host key is reused for backup authentication.
@@ -141,7 +151,7 @@ with lib;
       tokenFile = "/etc/opnix-token";
       secrets = {
         sshed25519HostKey = {
-          reference = "op://Shulker/${config.networking.hostName} ssh ed25519/private_key";
+          reference = "op://Shulker/${config.networking.hostName}/ssh-host-ed25519";
           mode = "0600";
           services = [ "sshd" ];
         };

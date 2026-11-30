@@ -1,63 +1,54 @@
-# Hardware baseline derived from nixos-generate-config; keep host policy in default.nix.
+# OVH VPS: retain the existing ext4 volume's /nix and /boot directories.
+{ ... }:
 {
-  config,
-  lib,
-  modulesPath,
-  ...
-}:
-
-{
-  imports = [
-    (modulesPath + "/installer/scan/not-detected.nix")
-  ];
-
+  nixpkgs.hostPlatform = "x86_64-linux";
+  boot.loader.grub = {
+    enable = true;
+    device = "/dev/sda";
+    copyKernels = true;
+  };
+  boot.initrd.systemd.enable = true;
   boot.initrd.availableKernelModules = [
     "ahci"
-    "nvme"
-    "xhci_pci"
+    "virtio_pci"
+    "virtio_blk"
+    "virtio_scsi"
+    "sd_mod"
   ];
-  boot.initrd.kernelModules = [ ];
-  boot.kernelModules = [ "kvm-amd" ];
-  boot.extraModulePackages = [ ];
 
-  # Root is ephemeral; ZFS keeps the Nix store and declared state durable.
-  fileSystems."/" = {
-    device = "none";
-    fsType = "tmpfs";
-    options = [
-      "defaults"
-      "size=8G"
-      "mode=755"
-    ];
+  fileSystems = {
+    "/" = {
+      device = "none";
+      fsType = "tmpfs";
+      options = [
+        "mode=0755"
+        "size=1G"
+      ];
+    };
+    "/persist" = {
+      device = "/dev/disk/by-uuid/e272400f-c363-4c49-8ff0-ef703ca6b666";
+      fsType = "ext4";
+      neededForBoot = true;
+    };
+    "/nix" = {
+      device = "/persist/nix";
+      fsType = "none";
+      options = [ "bind" ];
+      depends = [ "/persist" ];
+      neededForBoot = true;
+    };
+    "/boot" = {
+      device = "/persist/boot";
+      fsType = "none";
+      options = [ "bind" ];
+      depends = [ "/persist" ];
+      neededForBoot = true;
+    };
   };
 
-  fileSystems."/nix" = {
-    device = "rpool/nix";
-    fsType = "zfs";
+  networking.useDHCP = false;
+  systemd.network.networks."10-ovh" = {
+    matchConfig.Name = "ens3";
+    networkConfig.DHCP = "ipv4";
   };
-
-  fileSystems."/nix/persist" = {
-    device = "rpool/persist";
-    fsType = "zfs";
-    neededForBoot = true;
-  };
-
-  fileSystems."/boot" = {
-    device = "/dev/disk/by-uuid/71B0-B092";
-    fsType = "vfat";
-    options = [
-      "fmask=0022"
-      "dmask=0022"
-    ];
-  };
-
-  swapDevices = [ ];
-
-  # Use DHCP by default; a host can still override individual interfaces.
-  networking.useDHCP = lib.mkDefault true;
-  # networking.interfaces.enp6s0.useDHCP = lib.mkDefault true;
-  # networking.interfaces.enp7s0.useDHCP = lib.mkDefault true;
-
-  nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
-  hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
 }

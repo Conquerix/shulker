@@ -3,7 +3,7 @@
 ## What this repository is
 
 Shulker is the infrastructure-as-code source of truth for Conquerix's personal
-fleet: eight NixOS machines and one macOS machine managed with nix-darwin. A
+fleet: NixOS machines and one macOS machine managed with nix-darwin. A
 single Nix flake declares their operating systems, hardware-specific settings,
 packages, user environments, desktop and gaming roles, and self-hosted services.
 
@@ -31,8 +31,22 @@ distribution, so treat it as a reference rather than a drop-in configuration.
 The flake discovers host directories automatically. Each host imports its
 hardware configuration and enables only the profiles and modules it needs.
 
-NixOS hosts: `enderdragon`, `endermite`, `guardian`, `phantom`, `shulker`,
-`silverfish`, `warden`, and `wither`. Darwin host: `herobrine`.
+NixOS targets: `enderdragon`, `endermite`, `guardian`, `phantom`, `shulker`,
+`shulker-old`, `silverfish`, `warden`, and `wither`. Darwin host: `herobrine`.
+
+`#shulker` targets the new OVH VPS. `#shulker-old` targets the existing
+server, whose runtime hostname stays `shulker` to preserve its secret
+references. Always select the flake target explicitly during migration.
+The VPS configuration expects the bootstrap ext4 volume to contain `/nix`
+and `/boot` and uses tmpfs for `/`. Before activation, verify the disk
+layout and console recovery, provision `/etc/opnix-token` in the persistent
+tree, and confirm which SSH host identity and Beszel registration to use.
+On the VPS, declare each OpNix secret with one consumer, for example
+`services = [ "beszel-agent" ];`. Secrets for the same consumer share a
+unit. Refresh with `systemctl reload opnix-beszel-agent.service` or
+`systemctl reload opnix-sshd.service`, not `restart`. If the initial fetch
+failed, use `start` instead. An SSH key rotation can restart `sshd`; verify
+the new fingerprint before reconnecting.
 
 ## Documentation
 

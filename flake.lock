@@ -317,16 +317,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1779432537,
-        "narHash": "sha256-16hrWUb8KZQmId6aGXKzWlQjLR1LZlnDkhpyVY4u0bc=",
+        "lastModified": 1796044939,
+        "narHash": "sha256-Q4YeU4Fh1R8bk5wgutVmjY3rvRsRbtNctQ3SsIIy03M=",
         "owner": "conquerix",
         "repo": "opnix",
-        "rev": "f19df09f4b0d2cb56a5db0166ee69f8aaf76b0d9",
+        "rev": "e0305dfcb0a3423236d7320b34e59261f20f3c1c",
         "type": "github"
       },
       "original": {
         "owner": "conquerix",
         "repo": "opnix",
+        "rev": "e0305dfcb0a3423236d7320b34e59261f20f3c1c",
         "type": "github"
       }
     },
