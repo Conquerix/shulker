@@ -1,6 +1,8 @@
 # Provide NetworkManager defaults while waiting for usable links at boot.
 {
+  config,
   lib,
+  pkgs,
   ...
 }:
 {
@@ -33,6 +35,12 @@
         DNSSEC = true;
         DNSOverTLS = "yes";
       };
+    };
+
+    # Stage 1 inherits the strict TLS settings and hosts the remote ZFS-unlock
+    # shell, so the initrd resolver needs a trust store to validate against.
+    boot.initrd.systemd.contents = lib.mkIf config.boot.initrd.services.resolved.enable {
+      "/etc/ssl/certs".source = "${pkgs.cacert}/etc/ssl/certs";
     };
 
     systemd.network.wait-online.enable = lib.mkForce true;
