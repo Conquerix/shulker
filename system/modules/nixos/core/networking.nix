@@ -11,8 +11,8 @@
     };
 
     networking.nameservers = [
-      "9.9.9.9"
-      "149.112.112.112"
+      "86.54.11.100"
+      "86.54.11.200"
     ];
 
     services.resolved = {
