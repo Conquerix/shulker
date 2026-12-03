@@ -340,13 +340,15 @@ let
   );
 
   persistenceRoot = "/nix/persist";
-  persistence = config.environment.persistence.${persistenceRoot};
+  # Hosts without impermanence (for example a plain-ext4 edge VPS) have no
+  # persistence tree; render empty lists instead of failing evaluation.
+  persistence = config.environment.persistence.${persistenceRoot} or { };
   # Impermanence accepts both plain paths and records with ownership metadata.
   persistenceDirectories = sort builtins.lessThan (
-    unique (map (entry: if isString entry then entry else entry.directory) persistence.directories)
+    unique (map (entry: if isString entry then entry else entry.directory) (persistence.directories or [ ]))
   );
   persistenceFiles = sort builtins.lessThan (
-    unique (map (entry: if isString entry then entry else entry.file) persistence.files)
+    unique (map (entry: if isString entry then entry else entry.file) (persistence.files or [ ]))
   );
 
   backupSources = sort builtins.lessThan (unique modules.backup.dirs);

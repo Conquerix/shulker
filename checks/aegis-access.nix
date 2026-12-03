@@ -8,12 +8,13 @@ let
     "guardian"
     "phantom"
     "shulker"
+    "shulker-old"
     "silverfish"
     "warden"
     "wither"
   ];
   fleet = map (name: self.nixosConfigurations.${name}.config) hosts;
-  shulker = self.nixosConfigurations.shulker.config;
+  shulker = self.nixosConfigurations.shulker-old.config;
   enrolledKey = lib.trim (builtins.readFile ../system/keys/aegis.pub);
   lock = builtins.fromJSON (builtins.readFile ../flake.lock);
   aegisRule = rule: builtins.elem "aegis" rule.users;
@@ -84,7 +85,7 @@ in
     assert lib.all (
       cfg:
       (if cfg.shulker.users.aegis.enable then activeContract cfg else disabledContract cfg)
-      && (cfg.networking.hostName == "shulker" || cfg.shulker.users.aegis.enable)
+      && (lib.elem cfg.networking.hostName [ "shulker" "shulker-old" ] || cfg.shulker.users.aegis.enable)
       && !cfg.users.mutableUsers
       && cfg.users.enforceIdUniqueness
       && !cfg.services.userborn.enable
@@ -116,7 +117,7 @@ in
     assert
       !(lib.any (rule: builtins.elem "retired-aegis" rule.users) shulker.security.sudo-rs.extraRules);
     assert lib.all (
-      cfg: cfg.networking.hostName == "shulker" || !(cfg.users.users ? retired-aegis)
+      cfg: lib.elem cfg.networking.hostName [ "shulker" "shulker-old" ] || !(cfg.users.users ? retired-aegis)
     ) fleet;
     assert
       !(shulker.fileSystems ? "/var/lib/aegis") && !(shulker.fileSystems ? "/nix/persist/var/lib/aegis");

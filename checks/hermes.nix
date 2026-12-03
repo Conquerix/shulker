@@ -2,7 +2,7 @@
 { pkgs, self, ... }:
 let
   inherit (pkgs) lib;
-  config = self.nixosConfigurations.shulker.config;
+  config = self.nixosConfigurations.shulker-old.config;
   cfg = config.shulker.system.modules.hermes-agent;
   admin = cfg.instances.administrator;
   container = config.virtualisation.oci-containers.containers.hermes-administrator;
