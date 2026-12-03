@@ -1,4 +1,4 @@
-{ ... }:
+{ lib, ... }:
 {
   # Shulker is the fleet's internet edge: the Pangolin tunnel entrypoint plus
   # the monitoring hub. Workload services live on the older servers.
@@ -8,6 +8,12 @@
   imports = [ ./hardware.nix ];
 
   zramSwap.enable = true;
+
+  # This host is ingress only, so it takes the account without the desktop
+  # Home Manager profile: that profile pulls Electron, Wine, VLC and Qt and
+  # inflated the closure to 12.8 GiB, which cannot be installed from the
+  # RAM-backed installer environment.
+  home-manager.users.conquerix = lib.mkForce { };
 
   shulker = {
     users.conquerix.enable = true;
