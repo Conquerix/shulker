@@ -5,11 +5,9 @@ let
   hosts = [
     "enderdragon"
     "endermite"
-    "guardian"
     "phantom"
     "shulker"
     "shulker-old"
-    "silverfish"
     "warden"
     "wither"
   ];

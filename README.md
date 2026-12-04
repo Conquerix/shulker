@@ -3,7 +3,7 @@
 ## What this repository is
 
 Shulker is the infrastructure-as-code source of truth for Conquerix's personal
-fleet: eight NixOS machines and one macOS machine managed with nix-darwin. A
+fleet: seven NixOS machines and one macOS machine managed with nix-darwin. A
 single Nix flake declares their operating systems, hardware-specific settings,
 packages, user environments, desktop and gaming roles, and self-hosted services.
 
@@ -31,8 +31,8 @@ distribution, so treat it as a reference rather than a drop-in configuration.
 The flake discovers host directories automatically. Each host imports its
 hardware configuration and enables only the profiles and modules it needs.
 
-NixOS hosts: `enderdragon`, `endermite`, `guardian`, `phantom`, `shulker`,
-`silverfish`, `warden`, and `wither`. Darwin host: `herobrine`.
+NixOS hosts: `enderdragon`, `endermite`, `phantom`, `shulker`, `shulker-old`,
+`warden`, and `wither`. Darwin host: `herobrine`.
 
 ## Documentation
 

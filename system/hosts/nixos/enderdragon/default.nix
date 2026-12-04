@@ -29,22 +29,8 @@
           hubEndpoint = "https://monitor.shulker.link";
           extraFilesystems = "/nix__Nix Store,/nix/persist__Persistent Partition";
         };
-        pelican = {
-          wings = {
-            enable = true;
-            impermanence = true;
-            openFirewall = true;
-            port = 23231;
-          };
-        };
       };
     };
-  };
-
-  services.wings.node = {
-    uuid = "96308644-40c2-4277-96bb-3bd69754240a";
-    tokenId = "vtnTRZIpulDH2VJ3";
-    remote = "https://panel.amphibian.network";
   };
 
   boot.loader.grub.enable = true;

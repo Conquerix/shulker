@@ -44,14 +44,6 @@
           hubEndpoint = "https://monitor.shulker.link";
           extraFilesystems = "/nix__Nix Store,/nix/persist__Persistent Partition";
         };
-        pelican = {
-          wings = {
-            enable = true;
-            impermanence = true;
-            openFirewall = true;
-            port = 23231;
-          };
-        };
         plex = {
           enable = true;
           impermanence = true;
@@ -70,24 +62,6 @@
           allowSetup = false;
           transcodingAcceleration = "qsv";
           preferredHardwareDevice = "/dev/dri/renderD128";
-        };
-        kitchenowl = {
-          enable = true;
-          stateDir = "/storage/flash/kitchenowl";
-          dataset = "flash_pool/flash/storage/kitchenowl";
-          datasetQuotaBytes = 10737418240;
-          publicUrl = "https://kitchen.shulker.link";
-          oidcIssuer = "https://sso.shulker.link";
-          port = 23247;
-        };
-        actual-budget = {
-          enable = true;
-          stateDir = "/storage/flash/actual-budget";
-          dataset = "flash_pool/flash/storage/actual-budget";
-          datasetQuotaBytes = 10737418240;
-          publicUrl = "https://budget.shulker.link";
-          oidcIssuer = "https://sso.shulker.link";
-          port = 23246;
         };
         taskview = {
           enable = true;
@@ -133,17 +107,7 @@
           lanNetwork = "10.0.0.0/24";
           webUiPort = 23232;
         };
-        webdav = {
-          enable = true;
-          dataDir = "/storage/flash/grapheneos-backups";
-        };
       };
     };
-  };
-
-  services.wings.node = {
-    uuid = "a01624a4-535b-4d83-8f2b-995388035a14";
-    tokenId = "dwEserUfPiX164nw";
-    remote = "https://panel.amphibian.network";
   };
 }

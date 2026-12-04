@@ -38,8 +38,8 @@ def reachable_nodes(lock):
 
 class DeclarativeAegisTests(unittest.TestCase):
     def test_only_declarations_no_production_migration_code(self):
-        for path in (MODULE, ROOT / "system/hosts/nixos/shulker/retired-identity.nix",
-                     ROOT / "system/hosts/nixos/shulker/retained-state.nix"):
+        for path in (MODULE, ROOT / "system/hosts/nixos/shulker-old/retired-identity.nix",
+                     ROOT / "system/hosts/nixos/shulker-old/retained-state.nix"):
             source = path.read_text()
             self.assertNotRegex(source, r"activationScripts|writeShell|system\.build|usermod|groupmod|python3")
         self.assertFalse(MODULE.with_name("aegis-identity-guard.py").exists())
@@ -75,10 +75,10 @@ class DeclarativeAegisTests(unittest.TestCase):
         self.assertEqual(reachable_nodes(lock), set(lock["nodes"]))
 
     def test_retained_state_has_no_mount_or_cleanup(self):
-        source = (ROOT / "system/hosts/nixos/shulker/retained-state.nix").read_text()
+        source = (ROOT / "system/hosts/nixos/shulker-old/retained-state.nix").read_text()
         self.assertIn('[ "/nix/persist/var/lib/aegis" ]', source)
         self.assertNotRegex(source, r"fileSystems|tmpfiles|activationScripts|createHome")
-        retired = (ROOT / "system/hosts/nixos/shulker/retired-identity.nix").read_text()
+        retired = (ROOT / "system/hosts/nixos/shulker-old/retired-identity.nix").read_text()
         for setting in ("uid = 976;", "gid = 973;", "createHome = false;", 'hashedPassword = "!";'):
             self.assertIn(setting, retired)
 

@@ -118,12 +118,6 @@ let
         (service "qbittorrent" "qBittorrent" "media" modules.torrent.enable null)
         (service "steam" "Steam" "gaming" modules.steam.enable null)
         (service "sunshine" "Sunshine" "gaming" modules.sunshine.enable null)
-        (service "kitchenowl" "KitchenOwl" "household" modules.kitchenowl.enable
-          modules.kitchenowl.publicUrl
-        )
-        (service "actual-budget" "Actual Budget" "finance" modules.actual-budget.enable
-          modules.actual-budget.publicUrl
-        )
         (service "taskview" "TaskView" "collaboration" modules.taskview.enable modules.taskview.publicUrl)
         (service "taskview-api" "TaskView API" "collaboration" modules.taskview.enable
           modules.taskview.apiPublicUrl
@@ -135,9 +129,6 @@ let
           modules.taskview.centrifugoPublicUrl
         )
         (service "taskview-database" "TaskView PostgreSQL" "storage" modules.taskview.enable null)
-        (service "webdav" "WebDAV (SFTPGo)" "backup" modules.webdav.enable
-          "http://${modules.webdav.bindAddress}:${toString modules.webdav.port}"
-        )
         (seafileComponent "seafile" "seafile" "Seafile Pro" modules.seafile.publicUrl)
         (seafileComponent "database" "seafile-mariadb" "Seafile MariaDB" null)
         (seafileComponent "redis" "seafile-redis" "Seafile Redis" null)
@@ -150,12 +141,6 @@ let
       ];
       # Connections name endpoints; dependencies below link local components by service key.
       connections = concatLists [
-        (connection modules.kitchenowl.enable "kitchenowl" modules.kitchenowl.oidcIssuer
-          "OIDC authentication"
-        )
-        (connection modules.actual-budget.enable "actual-budget" modules.actual-budget.oidcIssuer
-          "OIDC authentication"
-        )
         (connection modules.taskview.enable "taskview-api" modules.taskview.oidcIssuer
           "organization OIDC authentication"
         )
@@ -169,12 +154,6 @@ let
         (connection modules.seafile.enable "seafile" modules.seafile.oidcIssuer "OIDC authentication")
       ];
       dependencies = concatLists [
-        (dependency (
-          modules.kitchenowl.enable && modules.kitchenowl.backUpData
-        ) "kitchenowl" "backup" "consistent data snapshot")
-        (dependency (
-          modules.actual-budget.enable && modules.actual-budget.backUpData
-        ) "actual-budget" "backup" "consistent data snapshot")
         (dependency modules.taskview.enable "taskview" "taskview-api" "application API")
         (dependency modules.taskview.enable "taskview-api" "taskview-database" "application data")
         (dependency modules.taskview.enable "taskview-api" "taskview-events" "notification publishing")

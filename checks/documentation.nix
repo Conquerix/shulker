@@ -49,7 +49,6 @@ let
   '';
   # The explicit inventory catches accidental service moves or discovery expansion.
   retainedServices = [
-    "actual-budget"
     "agent-zero"
     "backup"
     "beszel"
@@ -58,7 +57,6 @@ let
     "hermes-agent"
     "home-assistant"
     "immich"
-    "kitchenowl"
     "newt"
     "nextcloud"
     "omniroute"
@@ -71,7 +69,6 @@ let
     "sunshine"
     "taskview"
     "torrent"
-    "webdav"
   ];
   excludedCapabilities = [
     {
@@ -145,7 +142,6 @@ let
         path: pkgs.lib.removeSuffix ".nix" (builtins.baseNameOf path)
       ) nixosModuleManifest.imports;
       expectedRootImportNames = [
-        "actual-budget"
         "agent-zero"
         "backup"
         "beszel"
@@ -157,7 +153,6 @@ let
         "home-assistant"
         "immich"
         "impermanence"
-        "kitchenowl"
         "newt"
         "nextcloud"
         "nvidia"
@@ -172,11 +167,10 @@ let
         "sunshine"
         "taskview"
         "torrent"
-        "webdav"
         "yubikey"
       ];
     in
-    assert builtins.length retainedServices == 23;
+    assert builtins.length retainedServices == 20;
     assert builtins.length excludedCapabilities == 6;
     assert directServiceDirectories == retainedServices;
     assert builtins.all serviceFilesAreCanonical retainedServices;

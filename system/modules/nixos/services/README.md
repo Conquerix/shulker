@@ -6,10 +6,10 @@ canonical `README.md` runbook. Split implementations use an explicit, sorted
 `imports` list in `default.nix`; helpers, tests, and package expressions are
 never imported implicitly.
 
-The retained service families are `actual-budget`, `agent-zero`, `backup`, `beszel`, `forgejo`, `git-pages`,
-`hermes-agent`, `home-assistant`, `immich`, `kitchenowl`, `newt`, `nextcloud`, `omniroute`,
+The retained service families are `agent-zero`, `backup`, `beszel`, `forgejo`, `git-pages`,
+`hermes-agent`, `home-assistant`, `immich`, `newt`, `nextcloud`, `omniroute`,
 `pangolin`, `paperless`, `pelican`, `plex`, `pocket-id`, `seafile`, `sunshine`,
-`taskview`, `torrent`, and `webdav`. This tree does not own the platform or capability
+`taskview`, and `torrent`. This tree does not own the platform or capability
 modules `core/`, `containers.nix`, `impermanence.nix`, `nvidia.nix`,
 `steam.nix`, or `yubikey.nix`.
 
