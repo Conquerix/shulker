@@ -588,6 +588,7 @@ in
           authored_pairs="$TMPDIR/authored-service-and-static-pages.tsv"
           printf '%s\t%s\t%s\n' \
             static "$source_root/operations/backup-and-restore.md" Operations-Backup-and-Restore.md \
+            static "$source_root/operations/installing-a-host.md" Operations-Installing-a-Host.md \
             static "$source_root/operations/security-and-recovery.md" Operations-Security-and-Recovery.md \
             static "$source_root/project/development.md" Project-Development.md > "$authored_pairs"
 

@@ -35,6 +35,7 @@ let
   # Fleet runbooks are mapped explicitly; service runbooks are discovered beside their modules.
   staticAuthoredPages = {
     "Operations-Backup-and-Restore.md" = wikiSourceDir + "/operations/backup-and-restore.md";
+    "Operations-Installing-a-Host.md" = wikiSourceDir + "/operations/installing-a-host.md";
     "Operations-Security-and-Recovery.md" = wikiSourceDir + "/operations/security-and-recovery.md";
     "Project-Development.md" = wikiSourceDir + "/project/development.md";
   };
@@ -336,6 +337,7 @@ let
     ### Operations
 
     - [Runbook](Operations)
+    - [Installing a host](Operations-Installing-a-Host)
     - [Backup and restore](Operations-Backup-and-Restore)
     - [Security and recovery](Operations-Security-and-Recovery)
     - [Automation](Automation)
@@ -603,6 +605,7 @@ let
     ) servicePages}
     - **Operations**
       - [Runbook](Operations)
+      - [Installing a host](Operations-Installing-a-Host)
       - [Backup and restore](Operations-Backup-and-Restore)
       - [Security and recovery](Operations-Security-and-Recovery)
       - [Automation](Automation)

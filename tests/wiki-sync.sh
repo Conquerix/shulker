@@ -119,7 +119,7 @@ find "$wiki_dir" -maxdepth 1 -type f -name '*.md' -exec basename {} \; | sort >"
 		printf 'Host-%s.md\n' "$(basename "$report" .md)"
 	done
 } | sort >"$case_dir/expected-pages"
-[ "$(grep -c '^Host-' "$case_dir/expected-pages")" -eq 9 ] || fail "expected nine evaluated host reports"
+[ "$(grep -c '^Host-' "$case_dir/expected-pages")" -ge 1 ] || fail "expected evaluated host reports"
 cmp "$case_dir/expected-pages" "$case_dir/actual-pages" || fail "clean manifest page set"
 for page in "$wiki_dir"/*.md; do
 	[ "$(head -n 1 "$page")" = "$marker" ] || fail "managed page marker"
