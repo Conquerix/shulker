@@ -28,12 +28,6 @@
           enable = true;
           endpoint = "https://proxy.shulker.link";
         };
-        pocket-id = {
-          enable = true;
-          impermanence = true;
-          appUrl = "https://sso.shulker.link";
-          port = 23231;
-        };
         beszel.hub = {
           enable = true;
           impermanence = true;

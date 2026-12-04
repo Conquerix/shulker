@@ -1,9 +1,7 @@
 {
-  # Shulker is the fleet's internet edge: the Pangolin tunnel entrypoint plus
-  # the monitoring hub. Workload services live on the older servers.
-  #
-  # NOTE: Pangolin's SSO still depends on pocket-id, which runs on shulker-old.
-  # Moving pocket-id here is required before shulker-old is decommissioned.
+  # Shulker is the fleet's internet edge: the Pangolin tunnel entrypoint, the
+  # identity provider, and the monitoring hub. Workload services live on the
+  # older servers.
   imports = [ ./hardware.nix ];
 
   zramSwap.enable = true;
@@ -17,6 +15,14 @@
         newt = {
           enable = true;
           endpoint = "https://proxy.shulker.link";
+        };
+        # The identity provider belongs on the edge: Pangolin's own SSO cannot
+        # depend on a host that the tunnel fronts. Its state is not on a
+        # persistence root here, so this host keeps it in /var/lib directly.
+        pocket-id = {
+          enable = true;
+          appUrl = "https://sso.shulker.link";
+          port = 23231;
         };
         beszel.hub = {
           enable = true;
