@@ -19,6 +19,17 @@ in
 
   config = mkIf cfg.enable {
 
+    # Workstations take the desktop application set (gaming, media, chat
+    # clients). Server hosts never enable this profile, so their closures stay
+    # free of it.
+    home-manager.users.conquerix.shulker.home.modules = {
+      app = {
+        desktop.enable = mkDefault true;
+        discord.enable = mkDefault true;
+        vscode.enable = mkDefault true;
+      };
+    };
+
     fonts.packages = with pkgs; [
       nerd-fonts.jetbrains-mono
       nerd-fonts.ubuntu-mono

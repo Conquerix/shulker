@@ -2,7 +2,6 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 
@@ -36,20 +35,8 @@ in
       config.users.users.conquerix.openssh.authorizedKeys.keys;
 
     home-manager.users.conquerix = {
-      home.packages = with pkgs; [
-        prismlauncher
-        packwiz
-        wineWow64Packages.waylandFull
-        libvlc
-        easyeffects
-      ];
-
       shulker.home = {
         modules = {
-          app = {
-            discord.enable = true;
-            vscode.enable = true;
-          };
           dev = {
             cc.enable = true;
             nix.enable = true;

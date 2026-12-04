@@ -16,6 +16,9 @@ in
   };
 
   config = mkIf cfg.enable {
+    # The Mac is an interactive workstation, so it keeps the desktop set.
+    home-manager.users.conquerix.shulker.home.modules.app.desktop.enable = mkDefault true;
+
     security.pam.services.sudo_local.touchIdAuth = true;
     fonts.packages = with pkgs; [
       nerd-fonts.jetbrains-mono
