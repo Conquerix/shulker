@@ -77,12 +77,17 @@ let
     )
     (service "Beszel agent" modules.beszel.agent.enable modules.beszel.agent.hubEndpoint
       modules.beszel.agent.stateDir
-      "Filesystems: ${modules.beszel.agent.extraFilesystems}"
+      (
+        if modules.beszel.agent.extraFilesystems == "" then
+          "Root filesystem only"
+        else
+          "Filesystems: ${modules.beszel.agent.extraFilesystems}"
+      )
     )
     (service "Beszel hub" modules.beszel.hub.enable
       "${modules.beszel.hub.appUrl} via 127.0.0.1:${toString modules.beszel.hub.port}"
       modules.beszel.hub.stateDir
-      "Local monitoring hub"
+      "OCI monitoring hub"
     )
     (service "Forgejo" modules.forgejo.enable
       "https://${modules.forgejo.subDomain}.${modules.forgejo.baseUrl} via 127.0.0.1:${toString modules.forgejo.httpPort}"
@@ -171,7 +176,7 @@ let
     (service "Pocket ID" modules.pocket-id.enable
       "${modules.pocket-id.appUrl} via 127.0.0.1:${toString modules.pocket-id.port}"
       modules.pocket-id.stateDir
-      "Identity provider"
+      "OCI identity provider"
     )
     (service "qBittorrent" modules.torrent.enable
       "${modules.torrent.bindAddress}:${toString modules.torrent.webUiPort}; firewall ${enabledDisabled modules.torrent.openFirewall}"

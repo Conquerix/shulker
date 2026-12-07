@@ -7,28 +7,31 @@ Silverfish, and Warden run agents connected to that hub.
 
 ## Deployment and architecture
 
-The service family has two native systemd roles:
+The service family has two roles:
 
-- `beszel-hub.service` runs only on Shulker, stores the monitoring database in
-  `/var/lib/beszel/hub`, and listens on host loopback. The repository-defined
-  unit currently has no explicit service user, so it and its state are
-  root-owned; changing that identity requires a state-ownership migration.
-- `beszel-agent.service` runs on the four monitored servers. It uses a
+- `docker-beszel-hub.service` runs only on Shulker as a digest-pinned OCI
+  container, bind-mounting `${stateDir}/beszel_data` (`/var/lib/beszel/hub/beszel_data`)
+  to `/beszel_data` and forwarding loopback `127.0.0.1:23232` to container port
+  `8090`. The container runs as root matching its state directory ownership.
+- `beszel-agent.service` runs natively on the four monitored servers. It uses a
   dedicated `beszel-agent` system user, can inspect systemd units over D-Bus,
   and enables SMART monitoring for local disks.
 
 Agents receive their hub URL and credentials through environment variables.
-The configured extra-filesystem labels cover `/nix` on every agent and
-`/nix/persist` on the three hosts that expose that filesystem separately.
-SMART support gives the agent elevated disk-inspection capabilities; changes
-to those capabilities or device access require a security review.
+On hosts with separate `/nix` or `/nix/persist` partitions (`Enderdragon`,
+`Silverfish`, `Warden`), `extraFilesystems` explicitly passes filesystem labels;
+on single-partition hosts (`Shulker`), `extraFilesystems` is set to `""` to
+omit `EXTRA_FILESYSTEMS` and monitor the root filesystem only. SMART support
+gives the agent elevated disk-inspection capabilities; changes to those
+capabilities or device access require a security review.
 
-The public hub options are `enable`, `impermanence`, `appUrl`, `stateDir`, and
-`port`. Their defaults are disabled, `example.com`, `/var/lib/beszel/hub`, and
-port 8080. Shulker overrides the URL and port with
-`https://monitor.shulker.link` and 23232. The public agent options are
-`enable`, `impermanence`, `stateDir`, `hubEndpoint`, and `extraFilesystems`;
-enabled agents use `/var/lib/beszel/agent` and the public hub URL.
+The public hub options are `enable`, `impermanence`, `image`, `appUrl`,
+`stateDir`, and `port`. Their defaults are disabled, the pinned upstream
+Beszel image, `example.com`, `/var/lib/beszel/hub`, and port 8080. Shulker
+overrides the URL and port with `https://monitor.shulker.link` and 23232. The
+public agent options are `enable`, `impermanence`, `stateDir`, `hubEndpoint`,
+and `extraFilesystems`; enabled agents use `/var/lib/beszel/agent` and the
+public hub URL.
 
 ## Networking and exposure
 
@@ -44,10 +47,11 @@ agent endpoint, but not the external route or account policy.
 
 ## State, secrets, and backups
 
-Both hub and agent state directories are persisted when their role enables
-`impermanence`; every currently enabled Beszel role does so. The hub state is
-authoritative for monitoring history, dashboards, accounts, and alert
-configuration. Agent state is local to each monitored host.
+State directories are persisted under `/nix/persist` when a role enables
+`impermanence` (`Enderdragon`, `Silverfish`, `Warden`). `Shulker` runs on a
+plain ext4 root without `/nix/persist` and keeps state directly under `/var/lib`.
+The hub state is authoritative for monitoring history, dashboards, accounts, and
+alert configuration. Agent state is local to each monitored host.
 
 Agents use two logical 1Password secrets: `beszelAgentKeyFile` and
 `beszelAgentTokenFile`. Each host receives its own files owned by the agent
@@ -67,10 +71,11 @@ a restore rehearsal before they are treated as reliable recovery points.
 Use the commands appropriate to the host's role:
 
 ```sh
-sudo systemctl status beszel-hub.service beszel-agent.service --no-pager
-sudo journalctl -u beszel-hub.service --since today
+sudo systemctl status docker-beszel-hub.service beszel-agent.service --no-pager
+docker logs --tail 50 beszel-hub
+sudo journalctl -u docker-beszel-hub.service --since today
 sudo journalctl -u beszel-agent.service --since today
-curl --fail http://127.0.0.1:23232/
+curl --fail http://127.0.0.1:23232/api/health
 ```
 
 Only Shulker has the hub listener. Final acceptance is in the Beszel UI: every
@@ -83,7 +88,7 @@ deploy the hub and one representative agent first, then confirm history,
 metrics, alerts, systemd visibility, and SMART data before continuing. Agent
 credential rotation is a live mutation and requires explicit approval.
 
-For hub recovery, keep `beszel-hub.service` stopped, extract the Borg archive
+For hub recovery, keep `docker-beszel-hub.service` stopped, extract the Borg archive
 into an empty disposable directory first, inspect it, then restore the complete
 state directory with ownership and modes preserved and start a compatible
 Beszel version. For an agent, prefer reprovisioning its host-specific

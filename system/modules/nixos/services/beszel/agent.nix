@@ -44,8 +44,10 @@ in
         KEY_FILE = config.services.onepassword-secrets.secrets.beszelAgentKeyFile.path;
         TOKEN_FILE = config.services.onepassword-secrets.secrets.beszelAgentTokenFile.path;
         DATA_DIR = cfg.stateDir;
-        EXTRA_FILESYSTEMS = cfg.extraFilesystems;
         HUB_URL = cfg.hubEndpoint;
+      }
+      // lib.optionalAttrs (cfg.extraFilesystems != "") {
+        EXTRA_FILESYSTEMS = cfg.extraFilesystems;
       };
     };
 

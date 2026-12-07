@@ -34,6 +34,15 @@
           appUrl = "https://monitor.shulker.link";
           port = 23232;
         };
+        beszel.agent = {
+          enable = true;
+          hubEndpoint = "https://monitor.shulker.link";
+          extraFilesystems = "";
+        };
+        backup = {
+          enable = true;
+          hetznerStorageBoxAccount = "u515568-sub2";
+        };
       };
     };
   };
