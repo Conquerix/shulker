@@ -8,92 +8,23 @@
 
 let
   cfg = config.shulker.system.modules.immich;
-  composeServiceName = "immich-compose";
-  pullServiceName = "immich-image-pull";
+  stackTarget = "immich.target";
+  configServiceName = "immich-config";
+  networkServiceName = "docker-network-immich";
   stateServiceName = "immich-state";
+  containerNames = [
+    "immich_postgres"
+    "immich_redis"
+    "immich_machine_learning"
+    "immich_server"
+  ];
+  containerServices = map (name: "docker-${name}.service") containerNames;
   environmentFile = config.services.onepassword-secrets.secrets.immichEnv.path;
   snapshot = "${cfg.dataset}@${cfg.backupSnapshotName}";
   snapshotPath = "${cfg.stateDir}/.zfs/snapshot/${cfg.backupSnapshotName}";
   maintenanceLock = "/run/lock/immich-maintenance.lock";
-  composeYaml = pkgs.formats.yaml { };
-  composeFile = composeYaml.generate "immich-compose.yml" {
-    name = "immich";
-    services = {
-      immich-server = {
-        container_name = "immich_server";
-        image = cfg.serverImage;
-        devices = [ "/dev/dri:/dev/dri" ];
-        group_add = [
-          (toString config.users.groups.video.gid)
-          (toString config.users.groups.render.gid)
-        ];
-        volumes = [
-          "${cfg.stateDir}/library:/data"
-          "/run/immich/immich.json:/etc/immich/immich.json:ro"
-          "/etc/localtime:/etc/localtime:ro"
-        ];
-        environment = {
-          IMMICH_ALLOW_SETUP = if cfg.allowSetup then "true" else "false";
-          IMMICH_CONFIG_FILE = "/etc/immich/immich.json";
-          DB_HOSTNAME = "database";
-          DB_USERNAME = "postgres";
-          DB_DATABASE_NAME = "immich";
-          DB_PASSWORD = "\${DB_PASSWORD:?DB_PASSWORD is required}";
-          REDIS_HOSTNAME = "redis";
-        };
-        ports = [ "${cfg.bindAddress}:${toString cfg.port}:2283/tcp" ];
-        depends_on = [
-          "redis"
-          "database"
-        ];
-        restart = "always";
-        healthcheck.disable = false;
-      };
 
-      immich-machine-learning = {
-        container_name = "immich_machine_learning";
-        image = cfg.machineLearningImage;
-        devices = [ "/dev/dri:/dev/dri" ];
-        device_cgroup_rules = [ "c 189:* rmw" ];
-        group_add = [
-          (toString config.users.groups.video.gid)
-          (toString config.users.groups.render.gid)
-        ];
-        volumes = [
-          "${cfg.stateDir}/model-cache:/cache"
-          "/dev/bus/usb:/dev/bus/usb"
-        ];
-        restart = "always";
-        healthcheck.disable = false;
-      };
-
-      redis = {
-        container_name = "immich_redis";
-        image = cfg.valkeyImage;
-        healthcheck.test = [
-          "CMD-SHELL"
-          "redis-cli ping || exit 1"
-        ];
-        restart = "always";
-      };
-
-      database = {
-        container_name = "immich_postgres";
-        image = cfg.databaseImage;
-        environment = {
-          POSTGRES_PASSWORD = "\${DB_PASSWORD:?DB_PASSWORD is required}";
-          POSTGRES_USER = "postgres";
-          POSTGRES_DB = "immich";
-          POSTGRES_INITDB_ARGS = "--data-checksums";
-        };
-        volumes = [ "${cfg.stateDir}/postgres:/var/lib/postgresql/data" ];
-        shm_size = "128mb";
-        restart = "always";
-        healthcheck.disable = false;
-      };
-    };
-  };
-  # Render secret-bearing settings under /run and publish the validated JSON by atomic rename.
+  # Render secret-bearing settings under /run and publish each file by atomic rename.
   renderConfig = pkgs.writeShellApplication {
     name = "immich-render-config";
     runtimeInputs = [
@@ -102,12 +33,17 @@ let
     ];
     text = ''
       readonly runtime_directory=/run/immich
-      readonly destination="$runtime_directory/immich.json"
 
       if [ -z "''${DB_PASSWORD:-}" ]; then
         echo "Immich DB_PASSWORD is missing" >&2
         exit 65
       fi
+      case "$DB_PASSWORD" in
+        *$'\n'*|*$'\r'*)
+          echo "Immich DB_PASSWORD must be single-line" >&2
+          exit 65
+          ;;
+      esac
       if [ -z "''${OAUTH_CLIENT_ID:-}" ]; then
         echo "Immich OAUTH_CLIENT_ID is missing" >&2
         exit 65
@@ -118,9 +54,11 @@ let
       fi
 
       umask 077
-      temporary_file="$(mktemp "$runtime_directory/immich.json.XXXXXX")"
+      tmp_json="$(mktemp "$runtime_directory/immich.json.XXXXXX")"
+      tmp_server_env="$(mktemp "$runtime_directory/server.env.XXXXXX")"
+      tmp_postgres_env="$(mktemp "$runtime_directory/postgres.env.XXXXXX")"
       cleanup() {
-        rm -f "$temporary_file"
+        rm -f "$tmp_json" "$tmp_server_env" "$tmp_postgres_env"
       }
       trap cleanup EXIT
 
@@ -169,7 +107,7 @@ let
             hashVerificationEnabled: true
           }
         }
-      ' > "$temporary_file"
+      ' > "$tmp_json"
 
       jq -e '
         .oauth.enabled == true
@@ -179,13 +117,20 @@ let
         and .ffmpeg.preferredHwDevice == ${builtins.toJSON cfg.preferredHardwareDevice}
         and .passwordLogin.enabled == false
         and .storageTemplate.enabled == false
-      ' "$temporary_file" >/dev/null
-      chmod 0400 "$temporary_file"
-      mv -f "$temporary_file" "$destination"
+      ' "$tmp_json" >/dev/null
+
+      printf 'DB_PASSWORD=%s\n' "$DB_PASSWORD" > "$tmp_server_env"
+      printf 'POSTGRES_PASSWORD=%s\n' "$DB_PASSWORD" > "$tmp_postgres_env"
+
+      chmod 0400 "$tmp_json" "$tmp_server_env" "$tmp_postgres_env"
+      mv -f "$tmp_json" "$runtime_directory/immich.json"
+      mv -f "$tmp_server_env" "$runtime_directory/server.env"
+      mv -f "$tmp_postgres_env" "$runtime_directory/postgres.env"
       trap - EXIT
     '';
   };
-  # Stop the Compose stack for a consistent snapshot, then restart it; recover on intermediate failure.
+
+  # Stop the Immich target for a consistent ZFS snapshot, then restart it; recover on failure.
   backupPrepare = pkgs.writeShellApplication {
     name = "immich-backup-prepare";
     runtimeInputs = [
@@ -198,7 +143,8 @@ let
       readonly dataset=${lib.escapeShellArg cfg.dataset}
       readonly snapshot_name=${lib.escapeShellArg cfg.backupSnapshotName}
       readonly snapshot=${lib.escapeShellArg snapshot}
-      readonly service=${lib.escapeShellArg "${composeServiceName}.service"}
+      readonly target=${lib.escapeShellArg stackTarget}
+      readonly server_unit="docker-immich_server.service"
 
       if [ "$snapshot" != "$dataset@$snapshot_name" ]; then
         echo "Refusing unexpected Immich snapshot target" >&2
@@ -212,18 +158,18 @@ let
         zfs destroy "$snapshot"
       fi
 
-      if ! systemctl is-active --quiet "$service"; then
+      if ! systemctl is-active --quiet "$server_unit"; then
         echo "Immich must be active before taking its backup snapshot" >&2
         exit 1
       fi
 
-      service_stopped=0
+      stack_stopped=0
       snapshot_created=0
       recover() {
         status=$?
         trap - EXIT
-        if [ "$service_stopped" -eq 1 ]; then
-          systemctl start "$service" || true
+        if [ "$stack_stopped" -eq 1 ]; then
+          systemctl start "$target" || true
         fi
         if [ "$snapshot_created" -eq 1 ] && [ "$status" -ne 0 ]; then
           zfs destroy "$snapshot" || true
@@ -233,8 +179,16 @@ let
       trap recover EXIT
       trap 'exit 1' INT TERM
 
-      systemctl stop "$service"
-      service_stopped=1
+      systemctl stop "$target"
+      stack_stopped=1
+
+      for unit in ${lib.escapeShellArgs containerServices}; do
+        if systemctl is-active --quiet "$unit"; then
+          echo "$unit failed to stop cleanly before snapshot" >&2
+          exit 1
+        fi
+      done
+
       zfs snapshot "$snapshot"
       snapshot_created=1
 
@@ -243,13 +197,14 @@ let
         exit 75
       fi
 
-      systemctl start "$service"
-      systemctl is-active --quiet "$service"
-      service_stopped=0
+      systemctl start "$target"
+      systemctl is-active --quiet "$server_unit"
+      stack_stopped=0
 
       trap - EXIT INT TERM
     '';
   };
+
   # Remove the reserved snapshot after archiving, serialized with other maintenance.
   backupCleanup = pkgs.writeShellApplication {
     name = "immich-backup-cleanup";
@@ -275,7 +230,8 @@ let
       fi
     '';
   };
-  # Verify HTTP, the exact service inventory, and container health; skip an inactive stack.
+
+  # Verify HTTP, unit state, and container health; skip an inactive stack.
   healthCheck = pkgs.writeShellApplication {
     name = "immich-health-check";
     runtimeInputs = [
@@ -289,36 +245,21 @@ let
       exec 9>${maintenanceLock}
       flock 9
 
-      if ! systemctl is-active --quiet ${composeServiceName}.service; then
+      if ! systemctl is-active --quiet docker-immich_server.service; then
         exit 0
       fi
 
       curl --fail --silent --show-error \
         http://${cfg.bindAddress}:${toString cfg.port}/api/server/ping >/dev/null
 
-      actual_services="$(
-        DB_PASSWORD=health-check-only \
-          ${pkgs.docker-compose}/bin/docker-compose \
-          --project-name immich \
-          --file ${composeFile} \
-          ps --status running --services | sort
-      )"
-      expected_services="$(printf '%s\n' \
-        database \
-        immich-machine-learning \
-        immich-server \
-        redis | sort)"
-      if [ "$actual_services" != "$expected_services" ]; then
-        echo "Immich does not have exactly four running Compose services" >&2
-        exit 1
-      fi
+      for unit in ${lib.escapeShellArgs containerServices}; do
+        if ! systemctl is-active --quiet "$unit"; then
+          echo "$unit is not active" >&2
+          exit 1
+        fi
+      done
 
-      for container in \
-        immich_server \
-        immich_machine_learning \
-        immich_redis \
-        immich_postgres
-      do
+      for container in ${lib.escapeShellArgs containerNames}; do
         health_status="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
         if [ "$health_status" != healthy ]; then
           echo "$container is not healthy" >&2
@@ -327,6 +268,7 @@ let
       done
     '';
   };
+
   # Check database schema consistency without racing the snapshot lifecycle.
   schemaCheck = pkgs.writeShellApplication {
     name = "immich-schema-check";
@@ -339,12 +281,34 @@ let
       exec 9>${maintenanceLock}
       flock 9
 
-      if ! systemctl is-active --quiet ${composeServiceName}.service; then
+      if ! systemctl is-active --quiet docker-immich_server.service; then
         exit 0
       fi
 
       docker exec immich_server immich-admin schema-check
     '';
+  };
+
+  gpuGroups = [
+    "--group-add=${toString config.users.groups.video.gid}"
+    "--group-add=${toString config.users.groups.render.gid}"
+  ];
+
+  ociServiceDefaults = {
+    partOf = [ stackTarget ];
+    wantedBy = [ stackTarget ];
+    requires = [
+      "${networkServiceName}.service"
+      "${stateServiceName}.service"
+    ];
+    after = [
+      "${networkServiceName}.service"
+      "${stateServiceName}.service"
+    ];
+    serviceConfig = {
+      Restart = lib.mkOverride 90 "always";
+      RestartSec = lib.mkOverride 90 "2s";
+    };
   };
 in
 {
@@ -510,7 +474,7 @@ in
           cfg.valkeyImage
           cfg.databaseImage
         ];
-        message = "Every Immich Compose image must be pinned by digest.";
+        message = "Every Immich container image must be pinned by digest.";
       }
     ];
 
@@ -526,9 +490,16 @@ in
       fsType = "zfs";
     };
 
+    systemd.targets.immich = {
+      description = "Immich photo and video stack";
+      wantedBy = [ "multi-user.target" ];
+    };
+
     systemd.services.${stateServiceName} = {
       description = "Prepare persistent Immich state";
-      before = [ "${composeServiceName}.service" ];
+      before = [ stackTarget ];
+      partOf = [ stackTarget ];
+      wantedBy = [ stackTarget ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       path = [ pkgs.coreutils ];
       script = ''
@@ -544,48 +515,12 @@ in
       };
     };
 
-    systemd.services.${pullServiceName} = {
-      description = "Pull Immich container images";
-      wants = [ "network-online.target" ];
-      requires = [
-        "opnix-secrets.service"
-        "docker.service"
-      ];
-      after = [
-        "opnix-secrets.service"
-        "docker.service"
-        "network-online.target"
-      ];
-      unitConfig.ConditionFileNotEmpty = environmentFile;
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        EnvironmentFile = environmentFile;
-        ExecStartPre = "${pkgs.docker-compose}/bin/docker-compose --project-name immich --file ${composeFile} config --quiet";
-        ExecStart = "${pkgs.docker-compose}/bin/docker-compose --project-name immich --file ${composeFile} pull";
-        TimeoutStartSec = 1800;
-        UMask = "0077";
-      };
-    };
-
-    # Render configuration after secrets and state are ready, then wait for Compose health checks.
-    systemd.services.${composeServiceName} = {
-      description = "Immich photo and video stack";
-      wantedBy = [ "multi-user.target" ];
-      wants = [ "network-online.target" ];
-      requires = [
-        "${pullServiceName}.service"
-        "${stateServiceName}.service"
-        "opnix-secrets.service"
-        "docker.service"
-      ];
-      after = [
-        "${pullServiceName}.service"
-        "${stateServiceName}.service"
-        "opnix-secrets.service"
-        "docker.service"
-        "network-online.target"
-      ];
+    systemd.services.${configServiceName} = {
+      description = "Render runtime Immich configuration and credentials";
+      requires = [ "opnix-secrets.service" ];
+      after = [ "opnix-secrets.service" ];
+      partOf = [ stackTarget ];
+      wantedBy = [ stackTarget ];
       unitConfig.ConditionFileNotEmpty = environmentFile;
       serviceConfig = {
         Type = "oneshot";
@@ -593,21 +528,140 @@ in
         RuntimeDirectory = "immich";
         RuntimeDirectoryMode = "0700";
         EnvironmentFile = environmentFile;
-        ExecStartPre = [
-          "${renderConfig}/bin/immich-render-config"
-          "${pkgs.docker-compose}/bin/docker-compose --project-name immich --file ${composeFile} config --quiet"
-        ];
-        ExecStart = "${pkgs.docker-compose}/bin/docker-compose --project-name immich --file ${composeFile} up --detach --wait --wait-timeout 300";
-        ExecStop = "${pkgs.docker-compose}/bin/docker-compose --project-name immich --file ${composeFile} down --timeout 120";
-        TimeoutStartSec = 360;
-        TimeoutStopSec = 180;
+        ExecStart = "${renderConfig}/bin/immich-render-config";
         UMask = "0077";
       };
     };
 
+    systemd.services.${networkServiceName} = {
+      description = "Ensure the Immich Docker bridge network exists";
+      path = [ config.virtualisation.docker.package ];
+      requires = [ "docker.service" ];
+      after = [ "docker.service" ];
+      partOf = [ stackTarget ];
+      wantedBy = [ stackTarget ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = "docker network inspect immich >/dev/null 2>&1 || docker network create --driver=bridge immich";
+    };
+
+    virtualisation.oci-containers.containers = {
+      "immich_postgres" = {
+        image = cfg.databaseImage;
+        volumes = [ "${cfg.stateDir}/postgres:/var/lib/postgresql/data" ];
+        environment = {
+          POSTGRES_USER = "postgres";
+          POSTGRES_DB = "immich";
+          POSTGRES_INITDB_ARGS = "--data-checksums";
+        };
+        environmentFiles = [ "/run/immich/postgres.env" ];
+        extraOptions = [
+          "--network=immich"
+          "--network-alias=database"
+          "--shm-size=128mb"
+        ];
+        log-driver = "journald";
+      };
+
+      "immich_redis" = {
+        image = cfg.valkeyImage;
+        extraOptions = [
+          "--network=immich"
+          "--network-alias=redis"
+          "--health-cmd=redis-cli ping || exit 1"
+        ];
+        log-driver = "journald";
+      };
+
+      "immich_machine_learning" = {
+        image = cfg.machineLearningImage;
+        volumes = [
+          "${cfg.stateDir}/model-cache:/cache"
+          "/dev/bus/usb:/dev/bus/usb"
+        ];
+        extraOptions = [
+          "--network=immich"
+          "--network-alias=immich-machine-learning"
+          "--device=/dev/dri:/dev/dri"
+          "--device-cgroup-rule=c 189:* rmw"
+        ]
+        ++ gpuGroups;
+        log-driver = "journald";
+      };
+
+      "immich_server" = {
+        image = cfg.serverImage;
+        ports = [ "${cfg.bindAddress}:${toString cfg.port}:2283/tcp" ];
+        volumes = [
+          "${cfg.stateDir}/library:/data"
+          "/run/immich/immich.json:/etc/immich/immich.json:ro"
+          "/etc/localtime:/etc/localtime:ro"
+        ];
+        environment = {
+          IMMICH_ALLOW_SETUP = if cfg.allowSetup then "true" else "false";
+          IMMICH_CONFIG_FILE = "/etc/immich/immich.json";
+          DB_HOSTNAME = "database";
+          DB_USERNAME = "postgres";
+          DB_DATABASE_NAME = "immich";
+          REDIS_HOSTNAME = "redis";
+        };
+        environmentFiles = [ "/run/immich/server.env" ];
+        dependsOn = [
+          "immich_postgres"
+          "immich_redis"
+          "immich_machine_learning"
+        ];
+        extraOptions = [
+          "--network=immich"
+          "--network-alias=immich-server"
+          "--device=/dev/dri:/dev/dri"
+        ]
+        ++ gpuGroups;
+        log-driver = "journald";
+      };
+    };
+
+    systemd.services."docker-immich_postgres" = lib.mkMerge [
+      ociServiceDefaults
+      {
+        requires = [ "${configServiceName}.service" ];
+        after = [ "${configServiceName}.service" ];
+        unitConfig = {
+          RequiresMountsFor = cfg.stateDir;
+          ConditionFileNotEmpty = "/run/immich/postgres.env";
+        };
+      }
+    ];
+
+    systemd.services."docker-immich_redis" = ociServiceDefaults;
+
+    systemd.services."docker-immich_machine_learning" = lib.mkMerge [
+      ociServiceDefaults
+      {
+        unitConfig.RequiresMountsFor = cfg.stateDir;
+      }
+    ];
+
+    systemd.services."docker-immich_server" = lib.mkMerge [
+      ociServiceDefaults
+      {
+        requires = [ "${configServiceName}.service" ];
+        after = [ "${configServiceName}.service" ];
+        unitConfig = {
+          RequiresMountsFor = cfg.stateDir;
+          ConditionFileNotEmpty = [
+            "/run/immich/server.env"
+            "/run/immich/immich.json"
+          ];
+        };
+      }
+    ];
+
     systemd.services.immich-health-check = {
       description = "Check Immich container and HTTP health";
-      after = [ "${composeServiceName}.service" ];
+      after = [ stackTarget ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       serviceConfig = {
         Type = "oneshot";
@@ -627,7 +681,7 @@ in
 
     systemd.services.immich-schema-check = {
       description = "Check Immich database schema";
-      after = [ "${composeServiceName}.service" ];
+      after = [ stackTarget ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       serviceConfig = {
         Type = "oneshot";
@@ -689,8 +743,9 @@ in
     services.onepassword-secrets.secrets.immichEnv = {
       reference = "op://Shulker/${config.networking.hostName}/Immich/Environment";
       services = [
-        pullServiceName
-        composeServiceName
+        configServiceName
+        "docker-immich_postgres"
+        "docker-immich_server"
       ];
       owner = "root";
       group = "root";

@@ -217,29 +217,6 @@ let
     ++ (map formatPortRange config.networking.firewall.allowedUDPPortRanges);
 
   # Compose-managed containers are absent from the NixOS OCI inventory; include them explicitly.
-  immichComposeContainers = [
-    {
-      name = "immich_server";
-      image = modules.immich.serverImage;
-      ports = [ "${modules.immich.bindAddress}:${toString modules.immich.port}:2283/tcp" ];
-    }
-    {
-      name = "immich_machine_learning";
-      image = modules.immich.machineLearningImage;
-      ports = [ ];
-    }
-    {
-      name = "immich_redis";
-      image = modules.immich.valkeyImage;
-      ports = [ ];
-    }
-    {
-      name = "immich_postgres";
-      image = modules.immich.databaseImage;
-      ports = [ ];
-    }
-  ];
-  enabledImmichComposeContainers = optionals modules.immich.enable immichComposeContainers;
   paperlessComposeContainers = [
     {
       name = "paperless_webserver";
@@ -281,8 +258,7 @@ let
   }) modules.taskview.composeConfig.services;
   enabledTaskviewComposeContainers = optionals modules.taskview.enable taskviewComposeContainers;
   enabledComposeContainers =
-    enabledImmichComposeContainers
-    ++ enabledPaperlessComposeContainers
+    enabledPaperlessComposeContainers
     ++ enabledSeafileComposeContainers
     ++ enabledTaskviewComposeContainers;
   containerRows =
@@ -728,7 +704,7 @@ let
           Inspect Immich and run its declarative checks:
 
           ```sh
-          sudo systemctl status immich-compose.service --no-pager
+          sudo systemctl status immich.target docker-immich_server.service --no-pager
           sudo systemctl start immich-health-check.service
           sudo systemctl start immich-schema-check.service
           curl --fail http://${modules.immich.bindAddress}:${toString modules.immich.port}/api/server/ping

@@ -11,8 +11,15 @@
 let
   borgmaticService = services.borgmatic;
   borgmaticSourceDirectories = wardenConfig.shulker.system.modules.backup.dirs;
-  pullService = services."immich-image-pull";
-  composeService = services."immich-compose";
+  immichConfigService = services."immich-config";
+  immichServerService = services."docker-immich_server";
+  immichContainers = wardenConfig.virtualisation.oci-containers.containers;
+  immichContainerNames = [
+    "immich_server"
+    "immich_machine_learning"
+    "immich_redis"
+    "immich_postgres"
+  ];
   checkedRebuild = import ../nix/checked-rebuild.nix {
     inherit pkgs;
     opnix = inputs.opnix.packages.${system}.default;
@@ -61,20 +68,23 @@ in
     '';
 
   immich-service-contract =
-    assert builtins.hasAttr "immich-image-pull" services;
     assert !wardenConfig.shulker.system.modules.immich.allowSetup;
     assert wardenConfig.shulker.system.modules.immich.transcodingAcceleration == "qsv";
     assert wardenConfig.shulker.system.modules.immich.preferredHardwareDevice == "/dev/dri/renderD128";
-    assert pullService.serviceConfig.Type == "oneshot";
-    assert pullService.serviceConfig.RemainAfterExit;
-    assert pullService.serviceConfig.TimeoutStartSec == 1800;
+    assert builtins.hasAttr "immich-config" services;
+    assert builtins.hasAttr "docker-network-immich" services;
+    assert builtins.hasAttr "immich" wardenConfig.systemd.targets;
+    assert builtins.all (name: builtins.hasAttr name immichContainers) immichContainerNames;
+    assert builtins.all (
+      name: pkgs.lib.hasInfix "@sha256:" immichContainers.${name}.image
+    ) immichContainerNames;
+    assert builtins.elem "immich-config.service" immichServerService.requires;
+    assert builtins.elem "docker-network-immich.service" immichServerService.requires;
+    assert builtins.elem "immich-config.service" immichServerService.after;
+    assert builtins.elem "docker-network-immich.service" immichServerService.after;
     assert
-      pullService.unitConfig.ConditionFileNotEmpty == composeService.unitConfig.ConditionFileNotEmpty;
-    assert builtins.match ".*--project-name immich.* pull" pullService.serviceConfig.ExecStart != null;
-    assert builtins.elem "immich-image-pull.service" composeService.requires;
-    assert builtins.elem "immich-image-pull.service" composeService.after;
-    assert composeService.serviceConfig.TimeoutStartSec == 360;
-    assert builtins.match ".*--wait-timeout 300" composeService.serviceConfig.ExecStart != null;
+      immichConfigService.unitConfig.ConditionFileNotEmpty
+      == wardenConfig.services.onepassword-secrets.secrets.immichEnv.path;
     pkgs.runCommand "immich-service-contract" { } ''
       touch "$out"
     '';

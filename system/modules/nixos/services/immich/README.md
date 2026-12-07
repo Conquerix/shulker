@@ -1,11 +1,13 @@
 # Immich
 
 Warden runs [Immich](https://docs.immich.app/) as the family's authoritative
-photo and video library. The NixOS module follows Immich's official Compose
-topology: Immich server, the OpenVINO machine-learning service, Valkey, and
-PostgreSQL 14 with VectorChord. The current release is `v3.1.0`; every image is
-pinned by both tag and immutable digest in the evaluated configuration. Updates
-are reviewed and deployed manually as one coupled stack.
+photo and video library. The NixOS module runs the four upstream containers
+(`immich_server`, `immich_machine_learning`, `immich_redis`, and
+`immich_postgres`) directly via `virtualisation.oci-containers` on an isolated
+`immich` Docker bridge grouped under `immich.target`. The current release is
+`v3.1.0`; every image is pinned by both tag and immutable digest in the
+evaluated configuration. Updates are reviewed and deployed manually as one
+coupled stack.
 
 Immich listens only on `127.0.0.1:23237`. Pangolin is the sole public path at
 `https://photos.shulker.link`; keep the host firewall closed, preserve the
@@ -97,18 +99,17 @@ leave `allowSetup = true` after the Pocket ID administrator is verified.
 
 ## Health, backups, and recovery
 
-Deployments pull all digest-pinned images through the separately bounded
-`immich-image-pull.service` before starting Compose. Image download has a
-30-minute limit; after it succeeds, `immich-compose.service` retains its
-separate five-minute container-health limit.
+Each container runs as its own `docker-immich_*.service` unit grouped under
+`immich.target`, ordered after `immich-state.service`, `immich-config.service`,
+and `docker-network-immich.service`.
 
 Verify the local service before and after publishing it:
 
 ```sh
-sudo systemctl status immich-compose.service --no-pager
+sudo systemctl status immich.target docker-immich_server.service --no-pager
 sudo systemctl start immich-health-check.service
 sudo systemctl start immich-schema-check.service
-docker ps --filter label=com.docker.compose.project=immich \
+docker ps --filter 'name=^immich_' \
   --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 curl --fail http://127.0.0.1:23237/api/server/ping
 ```
