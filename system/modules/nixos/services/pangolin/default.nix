@@ -8,6 +8,185 @@
 }:
 let
   cfg = config.shulker.system.modules.pangolin;
+  yamlFormat = pkgs.formats.yaml { };
+  traefikConfig = yamlFormat.generate "traefik_config.yml" {
+    api = {
+      insecure = false;
+      dashboard = false;
+    };
+    providers = {
+      http = {
+        endpoint = "http://pangolin:3001/api/v1/traefik-config";
+        pollInterval = "5s";
+      };
+      file = {
+        filename = "/etc/traefik/dynamic_config.yml";
+      };
+    };
+    experimental = {
+      plugins = {
+        badger = {
+          moduleName = "github.com/fosrl/badger";
+          version = cfg.badgerVersion;
+        };
+      };
+    };
+    log = {
+      level = "INFO";
+      format = "common";
+    };
+    certificatesResolvers = {
+      letsencrypt = {
+        acme = {
+          httpChallenge = {
+            entryPoint = "web";
+          };
+          email = cfg.acmeEmail;
+          storage = "/letsencrypt/acme.json";
+          caServer = "https://acme-v02.api.letsencrypt.org/directory";
+        };
+      };
+    };
+    entryPoints = {
+      web = {
+        address = ":80";
+      };
+      websecure = {
+        address = ":443";
+        transport = {
+          respondingTimeouts = {
+            readTimeout = "30m";
+          };
+        };
+        http = {
+          tls = {
+            certResolver = "letsencrypt";
+          };
+          encodedCharacters = {
+            allowEncodedSlash = true;
+            allowEncodedQuestionMark = true;
+          };
+        };
+      };
+    };
+    serversTransport = {
+      insecureSkipVerify = true;
+    };
+    ping = {
+      entryPoint = "web";
+    };
+  };
+  dynamicConfig = yamlFormat.generate "dynamic_config.yml" {
+    http = {
+      middlewares = {
+        badger = {
+          plugin = {
+            badger = {
+              disableForwardAuth = true;
+            };
+          };
+        };
+        redirect-to-https = {
+          redirectScheme = {
+            scheme = "https";
+          };
+        };
+      };
+      routers = {
+        main-app-router-redirect = {
+          rule = "Host(`${cfg.dashboardDomain}`)";
+          service = "next-service";
+          entryPoints = [ "web" ];
+          middlewares = [
+            "redirect-to-https"
+            "badger"
+          ];
+        };
+        next-router = {
+          rule = "Host(`${cfg.dashboardDomain}`) && !PathPrefix(`/api/v1`)";
+          service = "next-service";
+          entryPoints = [ "websecure" ];
+          middlewares = [ "badger" ];
+          tls = {
+            certResolver = "letsencrypt";
+          };
+        };
+        api-router = {
+          rule = "Host(`${cfg.dashboardDomain}`) && PathPrefix(`/api/v1`)";
+          service = "api-service";
+          entryPoints = [ "websecure" ];
+          middlewares = [ "badger" ];
+          tls = {
+            certResolver = "letsencrypt";
+          };
+        };
+      }
+      // lib.optionalAttrs (cfg.integrationApiDomain != null) {
+        int-api-router-redirect = {
+          rule = "Host(`${cfg.integrationApiDomain}`)";
+          service = "int-api-service";
+          entryPoints = [ "web" ];
+          middlewares = [
+            "redirect-to-https"
+            "badger"
+          ];
+        };
+        int-api-router = {
+          rule = "Host(`${cfg.integrationApiDomain}`)";
+          service = "int-api-service";
+          entryPoints = [ "websecure" ];
+          tls = {
+            certResolver = "letsencrypt";
+          };
+        };
+      };
+      services = {
+        next-service = {
+          loadBalancer = {
+            servers = [
+              {
+                url = "http://pangolin:3002";
+              }
+            ];
+          };
+        };
+        api-service = {
+          loadBalancer = {
+            servers = [
+              {
+                url = "http://pangolin:3000";
+              }
+            ];
+          };
+        };
+      }
+      // lib.optionalAttrs (cfg.integrationApiDomain != null) {
+        int-api-service = {
+          loadBalancer = {
+            servers = [
+              {
+                url = "http://pangolin:3003";
+              }
+            ];
+          };
+        };
+      };
+    };
+    tcp = {
+      serversTransports = {
+        pp-transport-v1 = {
+          proxyProtocol = {
+            version = 1;
+          };
+        };
+        pp-transport-v2 = {
+          proxyProtocol = {
+            version = 2;
+          };
+        };
+      };
+    };
+  };
 in
 with lib;
 {
@@ -19,12 +198,36 @@ with lib;
       default = "/var/lib/pangolin";
       description = "State Directory.";
     };
+    dashboardDomain = mkOption {
+      type = types.str;
+      default = "proxy.shulker.link";
+      description = "Public hostname for the Pangolin dashboard and API.";
+    };
+    acmeEmail = mkOption {
+      type = types.str;
+      default = "conquerix@shulker.link";
+      description = "ACME registration email used by Traefik for Let's Encrypt certificates.";
+    };
+    integrationApiDomain = mkOption {
+      type = types.nullOr types.str;
+      default = "api.shulker.link";
+      description = "Optional public hostname for the Pangolin Integration API.";
+    };
+    badgerVersion = mkOption {
+      type = types.str;
+      default = "v1.4.1";
+      description = "Version of the fosrl/badger Traefik plugin.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
 
     shulker.system.modules.containers.enable = true;
-    systemd.tmpfiles.rules = [ "d ${cfg.stateDir}/config 0750 root root - -" ];
+    systemd.tmpfiles.rules = [
+      "d ${cfg.stateDir}/config 0750 root root - -"
+      "d ${cfg.stateDir}/config/letsencrypt 0750 root root - -"
+      "d ${cfg.stateDir}/config/traefik/logs 0750 root root - -"
+    ];
 
     # Gerbil container
     virtualisation.oci-containers.containers."gerbil" = {
@@ -95,7 +298,8 @@ with lib;
       image = "docker.io/traefik:v3.6@sha256:f5dba1e65167778cd5f8d1b463fc5d200f49d40c6458fc9f4b391a68ebfb9534";
       volumes = [
         "${cfg.stateDir}/config/letsencrypt:/letsencrypt:rw"
-        "${cfg.stateDir}/config/traefik:/etc/traefik:ro"
+        "${traefikConfig}:/etc/traefik/traefik_config.yml:ro"
+        "${dynamicConfig}:/etc/traefik/dynamic_config.yml:ro"
         "${cfg.stateDir}/config/traefik/logs:/var/log/traefik:rw"
       ];
       cmd = [ "--configFile=/etc/traefik/traefik_config.yml" ];

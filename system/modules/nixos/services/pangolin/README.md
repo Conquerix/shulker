@@ -19,13 +19,16 @@ operational change.
 
 ## State, backup, and recovery
 
-The public options are `enable`, `impermanence`, and `stateDir`; the default
-state directory is `/var/lib/pangolin`. When persistence is enabled, the module
-persists that directory below `/nix/persist`, contributes it to Borgmatic, and
-registers the Pangolin SQLite database for backup. The control-plane
-configuration includes runtime-generated material. Preserve the state and its
-ownership during recovery; never copy generated configuration, credentials, or
-private identifiers into source or documentation.
+The public options are `enable`, `impermanence`, `stateDir`, `dashboardDomain`,
+`acmeEmail`, `integrationApiDomain`, and `badgerVersion`; the default state
+directory is `/var/lib/pangolin`. Static and dynamic Traefik configs
+(`traefik_config.yml` and `dynamic_config.yml`) are generated declaratively by
+NixOS and mounted read-only into the `traefik` container. When persistence is
+enabled, the module persists that directory below `/nix/persist`, contributes it
+to Borgmatic, and registers the Pangolin SQLite database for backup. The
+control-plane configuration includes runtime-generated material. Preserve the
+state and its ownership during recovery; never copy generated configuration,
+credentials, or private identifiers into source or documentation.
 
 Before an approved image, port, state, route, or control-plane change, validate
 the flake and establish a recovery plan with an inspected archive. Do not

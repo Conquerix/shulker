@@ -11,7 +11,12 @@
     system = {
       profiles.server.enable = true;
       modules = {
-        pangolin.enable = true;
+        pangolin = {
+          enable = true;
+          dashboardDomain = "proxy.shulker.link";
+          integrationApiDomain = "api.shulker.link";
+          acmeEmail = "conquerix@shulker.link";
+        };
         newt = {
           enable = true;
           endpoint = "https://proxy.shulker.link";
