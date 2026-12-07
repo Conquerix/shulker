@@ -12,6 +12,9 @@
   # ZFS uses a stable host ID to guard pool ownership across machines.
   networking.hostId = "2118dc3b";
 
+  systemd.services.docker.unitConfig.RequiresMountsFor = "/var/lib/docker";
+  systemd.services.docker-plex.unitConfig.RequiresMountsFor = "/storage/flash/plex";
+
   hardware.graphics = {
     enable = true;
     extraPackages = with pkgs; [
@@ -29,7 +32,10 @@
     system = {
       profiles.server.enable = true;
       modules = {
-        impermanence.enable = true;
+        impermanence = {
+          enable = true;
+          persistDocker = false;
+        };
         backup = {
           enable = true;
           hetznerStorageBoxAccount = "u515568-sub4";
@@ -46,7 +52,7 @@
         };
         plex = {
           enable = true;
-          impermanence = true;
+          dataDir = "/storage/flash/plex";
           mediaDirs = [ "/storage/hdd/torrents" ];
           # Read finished downloads written by the torrent module.
           extraGroups = [ "torrent" ];

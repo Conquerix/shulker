@@ -13,6 +13,11 @@ in
   options.shulker.system.modules.impermanence = {
     enable = mkEnableOption "Ephemeral root (& home) support";
     home = mkEnableOption "Link /home to /nix/persist/home";
+    persistDocker = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Persist /var/lib/docker under /nix/persist. Disable when a host mounts a dedicated filesystem at /var/lib/docker.";
+    };
   };
 
   config = mkIf cfg.enable {
@@ -37,7 +42,7 @@ in
         "/etc/nixos"
         "/etc/secrets"
         "/root/.ssh"
-        "/var/lib/docker"
+        (mkIf cfg.persistDocker "/var/lib/docker")
         (mkIf cfg.home "/home")
       ];
 

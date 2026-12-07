@@ -97,6 +97,18 @@
     neededForBoot = true;
   };
 
+  fileSystems."/var/lib/docker" = {
+    device = "nvme_pool/docker";
+    fsType = "zfs";
+    options = [ "zfsutil" ];
+  };
+
+  fileSystems."/storage/flash/plex" = {
+    device = "flash_pool/flash/storage/plex";
+    fsType = "zfs";
+    options = [ "zfsutil" ];
+  };
+
   fileSystems."/etc/nixos" = {
     device = "/nix/persist/etc/nixos";
     fsType = "none";
