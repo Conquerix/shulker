@@ -266,6 +266,7 @@ let
 
     # Inspect protected log captures for secret values without emitting matching lines to the journal.
     scan_sensitive_output() (
+      local scan_since_epoch="$1"
       local patterns docker_output journal_output line value candidate log_container grep_status
       local log_tree entry_count oversized_count captured_size
       case "$log_capture_max_bytes" in
@@ -287,7 +288,7 @@ let
         | base64 | tr -d '\n' >>"$patterns"
       printf '\n' >>"$patterns"
       for log_container in seafile seafile-seasearch; do
-        "$docker_command" logs "$log_container" >"$docker_output" 2>&1 \
+        "$docker_command" logs --since "$scan_since_epoch" "$log_container" >"$docker_output" 2>&1 \
           || fail_stack "Docker log output could not be captured"
         captured_size="$(wc -c <"$docker_output")"
         [ "$captured_size" -le "$log_capture_max_bytes" ] \
@@ -299,7 +300,7 @@ let
           [ "$grep_status" -eq 1 ] || fail_stack "Docker log output could not be scanned"
         fi
       done
-      "$journalctl_command" --unit seafile-compose.service --no-pager \
+      "$journalctl_command" --since "@$scan_since_epoch" --unit seafile-compose.service --no-pager \
         >"$journal_output" 2>&1 \
         || fail_stack "Compose unit journal output could not be captured"
       captured_size="$(wc -c <"$journal_output")"
@@ -336,8 +337,9 @@ let
     )
 
     run_start() {
-      local fresh=0 index status
+      local fresh=0 index status scan_since_epoch
       local running_services_before=()
+      scan_since_epoch="$(date +%s)"
       refuse_unknown_containers
       for index in "''${!expected_names[@]}"; do
         if container_running "''${expected_names[$index]}"; then
@@ -379,7 +381,7 @@ let
       compose_established up --detach --wait --wait-timeout "$wait_timeout"
       verify_exact_stack
       verify_controlled_symlinks
-      scan_sensitive_output
+      scan_sensitive_output "$scan_since_epoch"
       [ "$fresh" -eq 0 ] || [ -f "$state_dir/shared/seafile/seafile-data/current_version" ] \
         || fail_stack "fresh-start marker disappeared"
       trap - ERR

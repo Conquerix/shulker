@@ -28,7 +28,10 @@ with lib;
   config = lib.mkIf cfg.enable {
     services.newt = {
       enable = true;
-      settings.endpoint = cfg.endpoint;
+      settings = {
+        endpoint = cfg.endpoint;
+        dns = "86.54.11.100";
+      };
       environmentFile = config.services.onepassword-secrets.secrets.newtEnv.path;
     };
 
