@@ -164,9 +164,9 @@ let
       "Node identity and token values omitted"
     )
     (service "Plex" modules.plex.enable
-      "NixOS Plex ports; firewall ${enabledDisabled modules.plex.openFirewall}"
+      "${modules.plex.bindAddress}:${toString modules.plex.port}; firewall ${enabledDisabled modules.plex.openFirewall}"
       modules.plex.dataDir
-      "Hardware transcoding ${enabledDisabled modules.plex.hardwareTranscoding}"
+      "OCI container; hardware transcoding ${enabledDisabled modules.plex.hardwareTranscoding}"
     )
     (service "Pocket ID" modules.pocket-id.enable
       "${modules.pocket-id.appUrl} via 127.0.0.1:${toString modules.pocket-id.port}"
@@ -330,7 +330,9 @@ let
   persistence = config.environment.persistence.${persistenceRoot} or { };
   # Impermanence accepts both plain paths and records with ownership metadata.
   persistenceDirectories = sort builtins.lessThan (
-    unique (map (entry: if isString entry then entry else entry.directory) (persistence.directories or [ ]))
+    unique (
+      map (entry: if isString entry then entry else entry.directory) (persistence.directories or [ ])
+    )
   );
   persistenceFiles = sort builtins.lessThan (
     unique (map (entry: if isString entry then entry else entry.file) (persistence.files or [ ]))

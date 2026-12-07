@@ -47,6 +47,7 @@
         plex = {
           enable = true;
           impermanence = true;
+          mediaDirs = [ "/storage/hdd/torrents" ];
           # Read finished downloads written by the torrent module.
           extraGroups = [ "torrent" ];
         };
