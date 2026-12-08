@@ -206,8 +206,8 @@ revocation, and failed reuse of a revoked link.
 Normal read-only and derived-state operations are independently invocable:
 
 ```sh
-sudo systemctl status seafile-compose.service --no-pager
-sudo journalctl -u seafile-compose.service --since today
+sudo systemctl status seafile.target docker-seafile.service --no-pager
+sudo journalctl -u docker-seafile.service --since today
 sudo seafile-health-check
 sudo seafile-extended-health
 sudo seafile-fsck-shallow

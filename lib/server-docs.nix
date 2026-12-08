@@ -216,46 +216,25 @@ let
     (map toString config.networking.firewall.allowedUDPPorts)
     ++ (map formatPortRange config.networking.firewall.allowedUDPPortRanges);
 
-  # Compose-managed containers are absent from the NixOS OCI inventory; include them explicitly.
-  seafileComposeContainers = mapAttrsToList (_: composeService: {
-    name = composeService.container_name;
-    image = composeService.image;
-    ports = composeService.ports or [ ];
-  }) modules.seafile.composeConfig.services;
-  enabledSeafileComposeContainers = optionals modules.seafile.enable seafileComposeContainers;
-  enabledComposeContainers = enabledSeafileComposeContainers;
-  containerRows =
-    mapAttrsToList (name: container: [
-      name
-      container.image
-      (codeList container.ports)
-      (codeList (filter (option: hasPrefix "--network=" option) container.extraOptions))
-    ]) config.virtualisation.oci-containers.containers
-    ++ map (container: [
-      container.name
-      container.image
-      (codeList container.ports)
-      (codeList [ "Compose private network" ])
-    ]) enabledComposeContainers;
+  containerRows = mapAttrsToList (name: container: [
+    name
+    container.image
+    (codeList container.ports)
+    (codeList (filter (option: hasPrefix "--network=" option) container.extraOptions))
+  ]) config.virtualisation.oci-containers.containers;
 
   # Docker exposure is checked separately from the host firewall's allowed ports.
-  publishedContainerPorts =
-    concatLists (
-      mapAttrsToList (_: container: container.ports) config.virtualisation.oci-containers.containers
-    )
-    ++ concatLists (map (container: container.ports) enabledComposeContainers);
+  publishedContainerPorts = concatLists (
+    mapAttrsToList (_: container: container.ports) config.virtualisation.oci-containers.containers
+  );
   nonLoopbackContainerPorts = filter (
     port: !(hasPrefix "127.0.0.1:" port || hasPrefix "[::1]:" port)
   ) publishedContainerPorts;
-  unpinnedContainers =
-    mapAttrsToList (name: _: name) (
-      lib.filterAttrs (
-        _: container: !(hasInfix "@sha256:" container.image)
-      ) config.virtualisation.oci-containers.containers
-    )
-    ++ map (container: container.name) (
-      filter (container: !(hasInfix "@sha256:" container.image)) enabledComposeContainers
-    );
+  unpinnedContainers = mapAttrsToList (name: _: name) (
+    lib.filterAttrs (
+      _: container: !(hasInfix "@sha256:" container.image)
+    ) config.virtualisation.oci-containers.containers
+  );
 
   fileSystemRows = mapAttrsToList (mountPoint: fileSystem: [
     mountPoint
@@ -290,13 +269,22 @@ let
     "${seafileSnapshotPath}/shared"
     "${seafileSnapshotPath}/backups"
   ];
+  seafileContainerNames = [
+    "seafile"
+    "seafile-mariadb"
+    "seafile-metadata"
+    "seafile-notification"
+    "seafile-onlyoffice"
+    "seafile-redis"
+    "seafile-seasearch"
+  ];
   seafilePublishedPorts =
     if modules.seafile.enable then
       sort builtins.lessThan (
         concatLists (
-          mapAttrsToList (
-            _: composeService: composeService.ports or [ ]
-          ) modules.seafile.composeConfig.services
+          map (
+            name: (config.virtualisation.oci-containers.containers.${name} or { ports = [ ]; }).ports
+          ) seafileContainerNames
         )
       )
     else
@@ -717,8 +705,8 @@ let
           Inspect Seafile Pro and run its bounded operator checks:
 
           ```sh
-          sudo systemctl status seafile-compose.service --no-pager
-          sudo journalctl -u seafile-compose.service --since today
+          sudo systemctl status seafile.target docker-seafile.service --no-pager
+          sudo journalctl -u docker-seafile.service --since today
           sudo seafile-health-check
           sudo seafile-extended-health
           sudo seafile-bootstrap-status

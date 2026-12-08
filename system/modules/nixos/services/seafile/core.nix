@@ -11,8 +11,12 @@ let
   secret = config.services.onepassword-secrets.secrets.seafileEnv;
   secretConsumers = [
     "seafile-config"
-    "seafile-image-pull"
-    "seafile-compose"
+    "docker-seafile-redis"
+    "docker-seafile"
+    "docker-seafile-seasearch"
+    "docker-seafile-notification"
+    "docker-seafile-metadata"
+    "docker-seafile-onlyoffice"
   ];
   releaseVersions = {
     seafile = "13.0.25";
@@ -877,6 +881,8 @@ in
 
     systemd.services.seafile-state = {
       description = "Validate and initialize persistent Seafile state";
+      partOf = [ "seafile.target" ];
+      wantedBy = [ "seafile.target" ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       script = ''
         ${validateState}/bin/seafile-validate-state --initialize

@@ -28,6 +28,9 @@ let
     seafile = "seafile";
     seasearch = "seafile-seasearch";
   };
+  containerServices = map (
+    service: "docker-${expectedContainers.${service}}.service"
+  ) expectedServices;
   # Share command overrides and prove inherited lock ownership for nested maintenance helpers.
   commandPrelude = ''
     # shellcheck disable=SC1090,SC2034
@@ -203,19 +206,21 @@ let
           fi
         fi
 
-        if ! "$systemctl_command" is-active --quiet seafile-compose.service; then
-          echo "Seafile Compose service is not active" >&2
-          exit 69
-        fi
+        for unit in ${lib.escapeShellArgs containerServices}; do
+          if ! "$systemctl_command" is-active --quiet "$unit"; then
+            echo "Seafile unit $unit is not active" >&2
+            exit 69
+          fi
+        done
 
         actual_services="$({
           "$docker_command" ps \
-            --filter label=com.docker.compose.project=seafile \
-            --format '{{.Label "com.docker.compose.service"}}'
+            --filter label=shulker.seafile.stack=seafile \
+            --format '{{.Label "shulker.seafile.service"}}'
         } | sort)"
         expected_services="$(printf '%s\n' ${lib.concatStringsSep " " expectedServices} | sort)"
         if [ "$actual_services" != "$expected_services" ]; then
-          echo "Seafile does not have exactly seven running Compose services" >&2
+          echo "Seafile does not have exactly seven running stack services" >&2
           exit 69
         fi
 
@@ -494,10 +499,12 @@ let
     fi
   '';
   requireActiveStack = ''
-    if ! "$systemctl_command" is-active --quiet seafile-compose.service; then
-      echo "Seafile Compose service is not active" >&2
-      exit 69
-    fi
+    for unit in ${lib.escapeShellArgs containerServices}; do
+      if ! "$systemctl_command" is-active --quiet "$unit"; then
+        echo "Seafile unit $unit is not active" >&2
+        exit 69
+      fi
+    done
   '';
   metadataProbeScript = ''
     ${heavyPrelude}
@@ -1000,7 +1007,10 @@ let
   ];
   baseUnit = {
     after = [
-      "seafile-compose.service"
+      "seafile.target"
+    ]
+    ++ containerServices
+    ++ [
       "seafile-config.service"
       "seafile-state.service"
       "docker.service"

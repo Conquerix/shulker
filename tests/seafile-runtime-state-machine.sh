@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise storage initialization, runtime rendering, and guarded Compose recovery.
+# Exercise storage initialization and runtime configuration rendering contracts.
 set -euo pipefail
 
 write_bash_stub() {
@@ -8,15 +8,14 @@ write_bash_stub() {
 	cat >>"$destination"
 }
 
-if [ "$#" -ne 4 ]; then
-	echo "usage: $0 VALIDATOR RENDERER RECONCILER COMPOSE_STARTER" >&2
+if [ "$#" -ne 3 ]; then
+	echo "usage: $0 VALIDATOR RENDERER RECONCILER" >&2
 	exit 64
 fi
 
 validator="$1"
 renderer="$2"
 reconciler="$3"
-compose_starter="$4"
 database_managed_owner="999:999"
 onlyoffice_managed_owner="101:102"
 
@@ -688,6 +687,12 @@ assert_runtime_modes() {
 	test "$($real_stat -c %a "$runtime_host/bootstrap.environment")" = 400
 	test "$($real_stat -c %a "$runtime_host/compose.environment")" = 400
 	test "$($real_stat -c %a "$runtime_host/environment")" = 400
+	test "$($real_stat -c %a "$runtime_host/redis.env")" = 400
+	test "$($real_stat -c %a "$runtime_host/seafile.env")" = 400
+	test "$($real_stat -c %a "$runtime_host/seasearch.env")" = 400
+	test "$($real_stat -c %a "$runtime_host/notification.env")" = 400
+	test "$($real_stat -c %a "$runtime_host/metadata.env")" = 400
+	test "$($real_stat -c %a "$runtime_host/onlyoffice.env")" = 400
 	test "$($real_stat -c %a "$runtime_app/seafile.env")" = 400
 	test "$($real_stat -c %a "$runtime_app/seahub_settings.py")" = 400
 	test "$($real_stat -c %a "$runtime_app/seafevents.conf")" = 400
@@ -698,7 +703,10 @@ assert_runtime_path_sets() {
 	actual="$runtime_root/actual-host-paths"
 	expected="$runtime_root/expected-host-paths"
 	find "$runtime_host" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort >"$actual"
-	printf '%s\n' bootstrap.environment compose.environment environment >"$expected"
+	printf '%s\n' \
+		bootstrap.environment compose.environment environment \
+		metadata.env notification.env onlyoffice.env redis.env seafile.env seasearch.env \
+		>"$expected"
 	cmp "$expected" "$actual"
 
 	actual="$runtime_root/actual-app-paths"
@@ -723,6 +731,28 @@ assert_environment_separation() {
 	test "$(wc -l <"$compose")" -eq 11
 	test "$(cut -d= -f1 "$compose" | LC_ALL=C sort -u | wc -l)" -eq 11
 	test "$(wc -l <"$established")" -eq 9
+	test "$(wc -l <"$runtime_host/redis.env")" -eq 1
+	test "$(wc -l <"$runtime_host/seafile.env")" -eq 9
+	test "$(wc -l <"$runtime_host/seasearch.env")" -eq 2
+	test "$(wc -l <"$runtime_host/notification.env")" -eq 2
+	test "$(wc -l <"$runtime_host/metadata.env")" -eq 3
+	test "$(wc -l <"$runtime_host/onlyoffice.env")" -eq 1
+	cmp "$established" "$runtime_host/seafile.env"
+	printf '%s\n' REDIS_PASSWORD >"$runtime_root/expected-redis-keys"
+	cut -d= -f1 "$runtime_host/redis.env" >"$runtime_root/actual-redis-keys"
+	cmp "$runtime_root/expected-redis-keys" "$runtime_root/actual-redis-keys"
+	printf '%s\n' SS_FIRST_ADMIN_USER SS_FIRST_ADMIN_PASSWORD >"$runtime_root/expected-seasearch-keys"
+	cut -d= -f1 "$runtime_host/seasearch.env" >"$runtime_root/actual-seasearch-keys"
+	cmp "$runtime_root/expected-seasearch-keys" "$runtime_root/actual-seasearch-keys"
+	printf '%s\n' SEAFILE_MYSQL_DB_PASSWORD JWT_PRIVATE_KEY >"$runtime_root/expected-notification-keys"
+	cut -d= -f1 "$runtime_host/notification.env" >"$runtime_root/actual-notification-keys"
+	cmp "$runtime_root/expected-notification-keys" "$runtime_root/actual-notification-keys"
+	printf '%s\n' JWT_PRIVATE_KEY SEAFILE_MYSQL_DB_PASSWORD REDIS_PASSWORD >"$runtime_root/expected-metadata-keys"
+	cut -d= -f1 "$runtime_host/metadata.env" >"$runtime_root/actual-metadata-keys"
+	cmp "$runtime_root/expected-metadata-keys" "$runtime_root/actual-metadata-keys"
+	printf '%s\n' JWT_SECRET >"$runtime_root/expected-onlyoffice-keys"
+	cut -d= -f1 "$runtime_host/onlyoffice.env" >"$runtime_root/actual-onlyoffice-keys"
+	cmp "$runtime_root/expected-onlyoffice-keys" "$runtime_root/actual-onlyoffice-keys"
 	test "$(wc -l <"$runtime_app/seafile.env")" -eq 15
 	for bootstrap_only in \
 		INIT_SEAFILE_MYSQL_ROOT_PASSWORD \
@@ -1002,554 +1032,3 @@ if grep -F -- "$secret_value" "$scan_output" >/dev/null; then
 fi
 
 echo "Seafile runtime configuration contract passed"
-
-# The stack fixture exercises the real orchestration helper with synthetic
-# Docker and systemd boundaries. It never starts or removes a real container.
-stack_root="$TMPDIR/seafile-stack-fixture"
-stack_state="$stack_root/state"
-stack_host="$stack_root/run-host"
-stack_app="$stack_root/run-app"
-stack_metadata="$stack_root/run-metadata"
-stack_lock="$stack_root/maintenance.lock"
-stack_bin="$stack_root/bin"
-stack_log="$stack_root/events.log"
-stack_running="$stack_root/running-containers"
-
-reset_stack_fixture() {
-	rm -rf "$stack_root"
-	mkdir -p \
-		"$stack_state/shared/seafile/seafile-data" \
-		"$stack_state/shared/seafile/conf" \
-		"$stack_host" "$stack_app" "$stack_metadata" "$stack_bin"
-	cp "$runtime_host/bootstrap.environment" "$stack_host/bootstrap.environment"
-	cp "$runtime_host/compose.environment" "$stack_host/compose.environment"
-	cp "$runtime_host/environment" "$stack_host/environment"
-	cp -R "$runtime_app/." "$stack_app/"
-	cp -R "$runtime_metadata/." "$stack_metadata/"
-	: >"$stack_log"
-	write_bash_stub "$stack_bin/seafile-reconcile-runtime-config" <<'EOF'
-set -euo pipefail
-
-# The production inherited-FD proof uses Linux /proc. This contract runs on
-# Darwin, so adapt only that proof to an independent synthetic lock while the
-# real reconciler still enforces its owned-container and state gates.
-arguments=()
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --lock-file)
-      arguments+=(--lock-file "${STUB_RECONCILE_LOCK:?}")
-      shift 2
-      ;;
-    *)
-      arguments+=("$1")
-      shift
-      ;;
-  esac
-done
-exec 9>&-
-exec env -u SEAFILE_MAINTENANCE_LOCK_FD -u SEAFILE_ORCHESTRATION_STOPPED \
-  "${STUB_REAL_RECONCILER:?}" "${arguments[@]}"
-EOF
-	write_bash_stub "$stack_bin/journalctl" <<'EOF'
-set -euo pipefail
-printf '%s\n' "${STUB_JOURNAL_CONTENT:-}"
-if [ "${STUB_JOURNAL_PAD_BYTES:-0}" -gt 0 ]; then
-  head -c "$STUB_JOURNAL_PAD_BYTES" /dev/zero | tr '\000' x
-fi
-EOF
-	write_bash_stub "$stack_bin/systemctl" <<'EOF'
-set -euo pipefail
-if ! flock -n "${STUB_STACK_LOCK:?}" -c true; then
-  printf 'systemctl-lock:held\n' >>"${STUB_STACK_LOG:?}"
-  exit 70
-fi
-printf 'systemctl-lock:released\n' >>"${STUB_STACK_LOG:?}"
-printf 'systemctl:%s\n' "$*" >>"${STUB_STACK_LOG:?}"
-case " $* " in
-  *" is-active "*) [ "${STUB_SYSTEMD_ACTIVE:-0}" = 1 ] ;;
-esac
-EOF
-	write_bash_stub "$stack_bin/docker" <<'EOF'
-set -euo pipefail
-
-contains_line() {
-  [ -f "$1" ] && grep -F -x -- "$2" "$1" >/dev/null
-}
-
-add_line() {
-  touch "$1"
-  contains_line "$1" "$2" || printf '%s\n' "$2" >>"$1"
-}
-
-remove_line() {
-  local temporary
-  temporary="$1.next"
-  if [ -f "$1" ]; then
-    grep -F -v -x -- "$2" "$1" >"$temporary" || true
-  else
-    : >"$temporary"
-  fi
-  mv -f "$temporary" "$1"
-}
-
-container_for_service() {
-  case "$1" in
-    database) printf '%s\n' seafile-mariadb ;;
-    metadata) printf '%s\n' seafile-metadata ;;
-    notification) printf '%s\n' seafile-notification ;;
-    onlyoffice) printf '%s\n' seafile-onlyoffice ;;
-    redis) printf '%s\n' seafile-redis ;;
-    seafile) printf '%s\n' seafile ;;
-    seasearch) printf '%s\n' seafile-seasearch ;;
-    *) printf 'unexpected Compose service: %s\n' "$1" >&2; exit 64 ;;
-  esac
-}
-
-printf 'docker:%s\n' "$*" >>"${STUB_STACK_LOG:?}"
-if [ "$1" = compose ]; then
-  seen_up=0
-  skip_next=0
-  services=()
-  for argument in "$@"; do
-    if [ "$seen_up" -eq 0 ]; then
-      [ "$argument" = up ] && seen_up=1
-      continue
-    fi
-    if [ "$skip_next" -eq 1 ]; then
-      skip_next=0
-      continue
-    fi
-    case "$argument" in
-      --wait-timeout) skip_next=1 ;;
-      --detach|--wait|--force-recreate) ;;
-      --*) ;;
-      *) services+=("$argument") ;;
-    esac
-  done
-  [ "$seen_up" -eq 1 ] || exit 0
-  if [[ " $* " == *" up "* ]] && [ "${STUB_FAIL_STAGE:-}" = "${*: -1}" ]; then
-    exit 1
-  fi
-  if [ "${#services[@]}" -eq 0 ] \
-    && [[ " $* " == *" --wait "* ]] \
-    && [ "${STUB_FAIL_FINAL_ONCE:-0}" = 1 ] \
-    && [ ! -e "${STUB_FAIL_ONCE_MARKER:?}" ]; then
-    touch "$STUB_FAIL_ONCE_MARKER"
-    if [ "${STUB_FAIL_FINAL_LEAVES_RUNNING:-0}" = 1 ]; then
-      add_line "${STUB_CONTAINER_FILE:?}" seafile-mariadb
-      add_line "${STUB_RUNNING_FILE:?}" seafile-mariadb
-    fi
-    exit 1
-  fi
-  if [ "${STUB_FAIL_RESTORE:-0}" = 1 ] \
-    && [ "${services[*]:-}" = "seafile database" ]; then
-    exit 1
-  fi
-  if [ "${STUB_FAIL_AUTO_DEPS:-0}" = 1 ] \
-    && [ "${services[*]:-}" = seafile ] \
-    && [[ " $* " != *" --no-deps "* ]]; then
-    add_line "${STUB_CONTAINER_FILE:?}" seafile-mariadb
-    add_line "${STUB_CONTAINER_FILE:?}" seafile-redis
-    add_line "${STUB_RUNNING_FILE:?}" seafile-mariadb
-    add_line "${STUB_RUNNING_FILE:?}" seafile-redis
-    exit 1
-  fi
-  if [ "${#services[@]}" -eq 0 ]; then
-    services=(database metadata notification onlyoffice redis seafile seasearch)
-  fi
-  for service in "${services[@]}"; do
-    container="$(container_for_service "$service")"
-    add_line "${STUB_CONTAINER_FILE:?}" "$container"
-    add_line "${STUB_RUNNING_FILE:?}" "$container"
-    if [ "$service" = seafile ]; then
-      mkdir -p "${STUB_STACK_STATE:?}/shared/seafile/seafile-data"
-      printf '13.0.25\n' >"$STUB_STACK_STATE/shared/seafile/seafile-data/current_version"
-    fi
-  done
-  if [ "${STUB_CREATE_UNREADABLE_LOG:-0}" = 1 ] \
-    && [[ " $* " == *" --wait "* ]] \
-    && [ ! -e "$STUB_STACK_STATE/shared/seafile/logs/unreadable.log" ]; then
-    mkdir -p "$STUB_STACK_STATE/shared/seafile/logs"
-    printf '%s\n' harmless >"$STUB_STACK_STATE/shared/seafile/logs/unreadable.log"
-    chmod 000 "$STUB_STACK_STATE/shared/seafile/logs/unreadable.log"
-  fi
-  exit 0
-fi
-case "$1" in
-  kill)
-    if [ "${STUB_TERM_STUCK:-0}" != 1 ]; then
-      remove_line "${STUB_RUNNING_FILE:?}" "${*: -1}"
-    fi
-    ;;
-  logs)
-    if [ "${*: -1}" = seafile-seasearch ]; then
-      printf '%s\n' "${STUB_SEASEARCH_LOG_CONTENT:-${STUB_DOCKER_LOG_CONTENT:-}}"
-    else
-      printf '%s\n' "${STUB_DOCKER_LOG_CONTENT:-}"
-    fi
-    if [ "${STUB_DOCKER_LOG_PAD_BYTES:-0}" -gt 0 ]; then
-      head -c "$STUB_DOCKER_LOG_PAD_BYTES" /dev/zero | tr '\000' x
-    fi
-    ;;
-  ps)
-    if [[ " $* " == *"name=^/"* ]]; then
-      for argument in "$@"; do
-        case "$argument" in
-          name='^/'*'$')
-            name="${argument#name=^/}"
-            name="${name%\$}"
-            contains_line "${STUB_RUNNING_FILE:?}" "$name" && printf '%s-id\n' "$name"
-            ;;
-        esac
-      done
-    elif [[ " $* " == *"com.docker.compose.project=seafile"* ]]; then
-      if [[ " $* " == *" --all "* ]]; then
-        if [ -f "${STUB_CONTAINER_FILE:?}" ]; then
-          cat "$STUB_CONTAINER_FILE"
-        elif [ -n "${STUB_PROJECT_CONTAINERS:-}" ]; then
-          printf '%s\n' $STUB_PROJECT_CONTAINERS
-        fi
-      else
-        running_snapshot=""
-        if [ -f "${STUB_RUNNING_FILE:?}" ]; then
-          cat "$STUB_RUNNING_FILE"
-          running_snapshot="$(tr '\n' ',' <"$STUB_RUNNING_FILE")"
-        fi
-        printf 'docker-project-running:%s\n' "$running_snapshot" >>"${STUB_STACK_LOG:?}"
-      fi
-    fi
-    ;;
-  inspect)
-    if [[ " $* " == *"Config.Env"* ]]; then
-      keys="${STUB_INSPECT_ENV_KEYS:-}"
-      if [ "${*: -1}" = seafile ]; then
-        keys="$keys INIT_SEAFILE_ADMIN_EMAIL INIT_SEAFILE_ADMIN_PASSWORD"
-        if [ "${STUB_SEAFILE_LOG_TO_STDOUT+x}" = x ]; then
-          keys="$keys SEAFILE_LOG_TO_STDOUT=$STUB_SEAFILE_LOG_TO_STDOUT"
-        fi
-      fi
-      if [ "${*: -1}" = seafile-seasearch ]; then
-        keys="$keys SS_FIRST_ADMIN_USER SS_FIRST_ADMIN_PASSWORD"
-      fi
-      printf '%s\n' $keys
-    elif [[ " $* " == *"State.Health.Status"* ]]; then
-      printf '%s\n' healthy
-    else
-      printf '%s\n' true
-    fi
-    ;;
-esac
-EOF
-	chmod +x "$stack_bin/docker" "$stack_bin/journalctl" \
-		"$stack_bin/seafile-reconcile-runtime-config" "$stack_bin/systemctl"
-	export STUB_STACK_LOG="$stack_log"
-	export STUB_STACK_STATE="$stack_state"
-	export STUB_STACK_APP="$stack_app"
-	export STUB_CONTAINER_FILE="$stack_root/containers"
-	export STUB_RUNNING_FILE="$stack_running"
-	export STUB_FAIL_ONCE_MARKER="$stack_root/failed-once"
-	export STUB_REAL_RECONCILER="$reconciler"
-	export STUB_RECONCILE_LOCK="$stack_root/reconciler.lock"
-	export STUB_STACK_LOCK="$stack_lock"
-	export STUB_PROJECT_CONTAINERS=""
-	export STUB_INSPECT_ENV_KEYS=""
-	export STUB_SEAFILE_LOG_TO_STDOUT=true
-	export STUB_SYSTEMD_ACTIVE=0
-	unset STUB_CAPTURE_MAX_BYTES STUB_DOCKER_LOG_CONTENT STUB_DOCKER_LOG_PAD_BYTES \
-		STUB_CREATE_UNREADABLE_LOG \
-		STUB_FAIL_AUTO_DEPS STUB_FAIL_FINAL_LEAVES_RUNNING STUB_FAIL_RESTORE \
-		STUB_FAIL_STAGE STUB_FAIL_FINAL_ONCE \
-		STUB_JOURNAL_CONTENT STUB_JOURNAL_PAD_BYTES STUB_OUTER_TIMEOUT \
-		STUB_SEASEARCH_LOG_CONTENT \
-		STUB_STOP_TIMEOUT STUB_TERM_STUCK
-}
-
-run_stack_helper() {
-	stack_environment=(
-		PATH="$stack_bin:$PATH"
-		SEAFILE_STATE_DIR="$stack_state"
-		SEAFILE_HOST_DIR="$stack_host"
-		SEAFILE_APP_DIR="$stack_app"
-		SEAFILE_METADATA_DIR="$stack_metadata"
-		SEAFILE_MAINTENANCE_LOCK="$stack_lock"
-		SEAFILE_LOCK_TIMEOUT=0
-		SEAFILE_WAIT_TIMEOUT=1
-		SEAFILE_STOP_TIMEOUT="${STUB_STOP_TIMEOUT:-1}"
-		SEAFILE_DOCKER_COMMAND="$stack_bin/docker"
-		SEAFILE_SYSTEMCTL_COMMAND="$stack_bin/systemctl"
-		SEAFILE_JOURNALCTL_COMMAND="$stack_bin/journalctl"
-		SEAFILE_RECONCILE_COMMAND="$stack_bin/seafile-reconcile-runtime-config"
-		SEAFILE_LOG_CAPTURE_MAX_BYTES="${STUB_CAPTURE_MAX_BYTES:-16777215}"
-		SEAFILE_EXPECTED_OWNER="$runtime_owner"
-	)
-	if [ -n "${STUB_OUTER_TIMEOUT:-}" ]; then
-		timeout "$STUB_OUTER_TIMEOUT" env "${stack_environment[@]}" "$compose_starter" "$@"
-	else
-		env "${stack_environment[@]}" "$compose_starter" "$@"
-	fi
-}
-
-# Fresh bootstrap is staged, reconciled under the inherited lock, stripped of
-# removable init variables, and followed by the exact seven-service start.
-reset_stack_fixture
-run_stack_helper start
-grep -F -- '--env-file '"$stack_host/bootstrap.environment" "$stack_log" >/dev/null
-grep -F -- 'database redis seafile' "$stack_log" >/dev/null
-grep -F -- 'docker:kill --signal TERM seafile' "$stack_log" >/dev/null
-grep -F -- 'docker:kill --signal TERM seafile-mariadb' "$stack_log" >/dev/null
-grep -F -- 'docker:kill --signal TERM seafile-redis' "$stack_log" >/dev/null
-grep -F -x -- 'docker-project-running:' "$stack_log" >/dev/null
-for managed in .env seahub_settings.py seafevents.conf seafile.conf seafdav.conf; do
-	test -L "$stack_state/shared/seafile/conf/$managed"
-done
-grep -F -- '--force-recreate database seasearch' "$stack_log" >/dev/null
-grep -F -- '--env-file '"$stack_host/compose.environment" "$stack_log" >/dev/null
-
-# Final verification requires the exact stdout setting from the live Seafile
-# container, not merely the presence of its environment key.
-for stdout_state in false missing; do
-	reset_stack_fixture
-	printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-	if [ "$stdout_state" = missing ]; then
-		unset STUB_SEAFILE_LOG_TO_STDOUT
-	else
-		export STUB_SEAFILE_LOG_TO_STDOUT=false
-	fi
-	stdout_output="$stack_root/stdout-$stdout_state-output"
-	if run_stack_helper start >"$stdout_output" 2>&1; then
-		echo "stack accepted SEAFILE_LOG_TO_STDOUT=$stdout_state" >&2
-		exit 1
-	fi
-done
-
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-export STUB_CREATE_UNREADABLE_LOG=1
-unreadable_stack_output="$stack_root/unreadable-stack-output"
-if run_stack_helper start >"$unreadable_stack_output" 2>&1; then
-	chmod 0600 "$stack_state/shared/seafile/logs/unreadable.log"
-	echo "stack accepted an unreadable persistent log" >&2
-	exit 1
-fi
-chmod 0600 "$stack_state/shared/seafile/logs/unreadable.log"
-grep -F 'persistent log could not be scanned' "$unreadable_stack_output" >/dev/null
-
-# Rollback restores an exact running set without Compose dependency traversal.
-# With only Seafile running on entry, MariaDB and Redis remain stopped.
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-printf '%s\n' seafile seafile-mariadb seafile-redis >"$STUB_CONTAINER_FILE"
-printf '%s\n' seafile >"$STUB_RUNNING_FILE"
-export STUB_FAIL_AUTO_DEPS=1 STUB_FAIL_FINAL_ONCE=1
-no_deps_output="$stack_root/no-deps-output"
-if run_stack_helper start >"$no_deps_output" 2>&1; then
-	echo "startup unexpectedly succeeded after the injected final failure" >&2
-	exit 1
-fi
-if grep -F 'failure recovery could not restore the entry stack' "$no_deps_output"; then
-	echo "rollback allowed Compose to traverse stopped dependencies" >&2
-	exit 1
-fi
-grep -F -- 'up --detach --no-deps seafile' "$stack_log" >/dev/null
-printf '%s\n' seafile >"$stack_root/expected-running"
-cmp "$stack_root/expected-running" "$STUB_RUNNING_FILE"
-
-# Mid-stage failure stops work started by this invocation. When the unit owned
-# an established stack on entry, only those exact known containers are brought
-# back through Compose; Docker start is never used.
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-printf '%s\n' seafile seafile-mariadb seafile-metadata seafile-notification \
-	seafile-onlyoffice seafile-redis seafile-seasearch >"$STUB_CONTAINER_FILE"
-printf '%s\n' seafile seafile-mariadb >"$STUB_RUNNING_FILE"
-export STUB_FAIL_FINAL_ONCE=1
-expect_failure run_stack_helper start
-grep -F -- 'up --detach --no-deps seafile database' "$stack_log" >/dev/null
-if grep -F -- 'up --detach seafile seafile-mariadb' "$stack_log"; then
-	echo "failure recovery passed container names to Compose" >&2
-	exit 1
-fi
-printf '%s\n' seafile seafile-mariadb | LC_ALL=C sort >"$stack_root/expected-running"
-LC_ALL=C sort "$STUB_RUNNING_FILE" >"$stack_root/actual-running"
-cmp "$stack_root/expected-running" "$stack_root/actual-running"
-if grep -F 'docker:start' "$stack_log"; then
-	echo "failure recovery started a container directly" >&2
-	exit 1
-fi
-
-# A restore failure is explicit rather than being swallowed by the ERR trap.
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-printf '%s\n' seafile seafile-mariadb >"$STUB_CONTAINER_FILE"
-cp "$STUB_CONTAINER_FILE" "$STUB_RUNNING_FILE"
-export STUB_FAIL_FINAL_ONCE=1 STUB_FAIL_RESTORE=1
-rollback_output="$stack_root/rollback-output"
-if run_stack_helper start >"$rollback_output" 2>&1; then
-	echo "startup accepted a failed ownership restore" >&2
-	exit 1
-fi
-grep -F 'failure recovery could not restore the entry stack' "$rollback_output" >/dev/null
-
-# A container that ignores TERM produces one bounded failure and returns to
-# the caller; the rollback path must never turn the timeout into an endless loop.
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-export STUB_FAIL_FINAL_ONCE=1 STUB_FAIL_FINAL_LEAVES_RUNNING=1 \
-	STUB_TERM_STUCK=1 STUB_STOP_TIMEOUT=0 STUB_OUTER_TIMEOUT=3
-bounded_stop_output="$stack_root/bounded-stop-output"
-set +e
-run_stack_helper start >"$bounded_stop_output" 2>&1
-bounded_stop_status=$?
-set -e
-if [ "$bounded_stop_status" -ne 70 ]; then
-	echo "bounded rollback returned $bounded_stop_status instead of 70" >&2
-	exit 1
-fi
-if [ "$(grep -F -c 'containers did not stop after TERM within the bounded timeout' "$bounded_stop_output")" -ne 1 ]; then
-	echo "bounded stop did not report its timeout exactly once" >&2
-	exit 1
-fi
-grep -F 'failure recovery could not stop the attempted stack' "$bounded_stop_output" >/dev/null
-
-# An unrecognized project-labelled residue is refused and never deleted.
-reset_stack_fixture
-export STUB_PROJECT_CONTAINERS=seafile-foreign
-expect_failure run_stack_helper start
-grep -F 'docker:ps --all --filter label=com.docker.compose.project=seafile' "$stack_log" >/dev/null
-if grep -E 'docker:(rm|kill).*seafile-foreign' "$stack_log"; then
-	echo "unknown project residue was modified" >&2
-	exit 1
-fi
-
-# Established state uses only the protected minimal Compose interpolation file.
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-run_stack_helper start
-if grep -F -- '--env-file '"$stack_host/bootstrap.environment" "$stack_log" >/dev/null; then
-	echo "established startup exposed bootstrap interpolation" >&2
-	exit 1
-fi
-grep -F -- '--env-file '"$stack_host/compose.environment" "$stack_log" >/dev/null
-grep -F -x -- 'docker-project-running:' "$stack_log" >/dev/null
-
-# Only the exact protected JSON residue produced by pinned start.py is removed.
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-admin_email="$(sed -n 's/^INIT_SEAFILE_ADMIN_EMAIL=//p' "$stack_host/environment")"
-admin_password="$(sed -n 's/^INIT_SEAFILE_ADMIN_PASSWORD=//p' "$stack_host/environment")"
-printf '{"email": "%s", "password": "%s"}' "$admin_email" "$admin_password" \
-	>"$stack_state/shared/seafile/conf/admin.txt"
-chmod 0600 "$stack_state/shared/seafile/conf/admin.txt"
-run_stack_helper start
-test ! -e "$stack_state/shared/seafile/conf/admin.txt"
-
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-printf '%s\n' '{"email":"foreign","password":"foreign"}' \
-	>"$stack_state/shared/seafile/conf/admin.txt"
-chmod 0600 "$stack_state/shared/seafile/conf/admin.txt"
-expect_failure run_stack_helper start
-test -f "$stack_state/shared/seafile/conf/admin.txt"
-
-# Docker and journal output is captured to protected bounded files before a
-# quiet scan, so an early match cannot be hidden by producer SIGPIPE. Neither
-# the secret match nor an over-bound payload is printed.
-stack_secret="$(sed -n 's/^JWT_PRIVATE_KEY=//p' "$runtime_host/bootstrap.environment")"
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-export STUB_DOCKER_LOG_CONTENT="$stack_secret" STUB_DOCKER_LOG_PAD_BYTES=1048576
-docker_scan_output="$stack_root/docker-scan-output"
-if run_stack_helper start >"$docker_scan_output" 2>&1; then
-	echo "startup missed sensitive Docker log output" >&2
-	exit 1
-fi
-if grep -F -- "$stack_secret" "$docker_scan_output" >/dev/null; then
-	echo "Docker log scan exposed the sensitive match" >&2
-	exit 1
-fi
-
-stack_search_secret="$(sed -n 's/^INIT_SS_ADMIN_PASSWORD=//p' "$runtime_host/bootstrap.environment")"
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-export STUB_DOCKER_LOG_CONTENT=public STUB_SEASEARCH_LOG_CONTENT="$stack_search_secret"
-seasearch_scan_output="$stack_root/seasearch-scan-output"
-if run_stack_helper start >"$seasearch_scan_output" 2>&1; then
-	echo "startup missed sensitive SeaSearch Docker log output" >&2
-	exit 1
-fi
-if grep -F -- "$stack_search_secret" "$seasearch_scan_output" >/dev/null; then
-	echo "SeaSearch Docker log scan exposed the sensitive match" >&2
-	exit 1
-fi
-
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-export STUB_JOURNAL_CONTENT="$stack_secret" STUB_JOURNAL_PAD_BYTES=1048576
-journal_scan_output="$stack_root/journal-scan-output"
-if run_stack_helper start >"$journal_scan_output" 2>&1; then
-	echo "startup missed sensitive journal output" >&2
-	exit 1
-fi
-if grep -F -- "$stack_secret" "$journal_scan_output" >/dev/null; then
-	echo "journal scan exposed the sensitive match" >&2
-	exit 1
-fi
-
-reset_stack_fixture
-printf '13.0.25\n' >"$stack_state/shared/seafile/seafile-data/current_version"
-export STUB_CAPTURE_MAX_BYTES=64 STUB_DOCKER_LOG_CONTENT=public \
-	STUB_DOCKER_LOG_PAD_BYTES=65
-bounded_scan_output="$stack_root/bounded-scan-output"
-if run_stack_helper start >"$bounded_scan_output" 2>&1; then
-	echo "startup accepted over-bound Docker log output" >&2
-	exit 1
-fi
-grep -F 'Docker log output exceeded its capture bound' "$bounded_scan_output" >/dev/null
-
-# Start and stop lock contention is non-mutating.
-for action in start stop; do
-	reset_stack_fixture
-	# shellcheck disable=SC2016
-	flock "$stack_lock" bash -c 'touch "$1"; sleep 2' _ "$stack_root/held" &
-	stack_lock_holder=$!
-	for _ in $(seq 20); do
-		test -e "$stack_root/held" && break
-		sleep 0.05
-	done
-	expect_failure run_stack_helper "$action"
-	test ! -s "$stack_log"
-	wait "$stack_lock_holder"
-done
-
-# Recovery of a crashed container and a restarted daemon is delegated only to
-# the guarded systemd start/reload path; Docker is never started directly.
-reset_stack_fixture
-export STUB_SYSTEMD_ACTIVE=1
-export STUB_PROJECT_CONTAINERS="seafile seafile-mariadb seafile-redis"
-run_stack_helper recover
-grep -F -x 'systemctl-lock:released' "$stack_log" >/dev/null
-grep -F 'systemctl:--no-block reload seafile-compose.service' "$stack_log" >/dev/null
-if grep -F 'systemctl-lock:held' "$stack_log"; then
-	echo "recovery called systemctl while retaining the maintenance lock" >&2
-	exit 1
-fi
-if grep -F 'docker:start' "$stack_log"; then
-	echo "container recovery bypassed systemd" >&2
-	exit 1
-fi
-
-reset_stack_fixture
-export STUB_SYSTEMD_ACTIVE=0
-run_stack_helper recover
-grep -F -x 'systemctl-lock:released' "$stack_log" >/dev/null
-grep -F 'systemctl:--no-block start seafile-compose.service' "$stack_log" >/dev/null
-if grep -F 'systemctl-lock:held' "$stack_log"; then
-	echo "daemon recovery called systemctl while retaining the maintenance lock" >&2
-	exit 1
-fi
-if grep -F 'docker:start' "$stack_log"; then
-	echo "daemon recovery bypassed systemd" >&2
-	exit 1
-fi
-
-echo "Seafile stack lifecycle contract passed"

@@ -311,8 +311,10 @@ let
     environment_file="''${SEAFILE_ENVIRONMENT_FILE:-/run/seafile-host/environment}"
     writers=(seafile-onlyoffice seafile-notification seafile-metadata seafile-seasearch seafile seafile-redis)
     for writer in "''${writers[@]}"; do
-      [ "$("$docker_command" inspect --format '{{.State.Running}}' "$writer" 2>/dev/null)" = false ] \
-        || fail_backup "application writer remains running"
+      if running="$("$docker_command" inspect --format '{{.State.Running}}' "$writer" 2>/dev/null)" \
+        && [ "$running" != false ]; then
+        fail_backup "application writer remains running"
+      fi
     done
     [ "$("$docker_command" inspect --format '{{.State.Running}}' seafile-mariadb)" = true ] \
       || fail_backup "MariaDB is not running for logical dumps"
@@ -570,18 +572,16 @@ let
     logical_command="''${SEAFILE_LOGICAL_BACKUP_COMMAND:-seafile-logical-backup}"
     validate_logical_command="''${SEAFILE_VALIDATE_LOGICAL_BACKUP_COMMAND:-seafile-validate-logical-backup}"
     validate_state_command="''${SEAFILE_VALIDATE_STATE_COMMAND:-${lib.getExe cfg.validateStatePackage}}"
-    compose_file="''${SEAFILE_COMPOSE_FILE:-${cfg.composeFile}}"
-    compose_environment="''${SEAFILE_COMPOSE_ENVIRONMENT:-/run/seafile-host/compose.environment}"
-    compose_established() {
-      "$docker_command" compose --project-name seafile --file "$compose_file" \
-        --env-file "$compose_environment" "$@"
-    }
     "$install_command" -d -m 0700 -o 0 -g 0 "$runtime_dir"
     exec 9>"$lock_file"
     flock 9
     rm -f -- "$cleanup_token"
     "$validate_state_command"
-    "$systemctl_command" is-active --quiet seafile-compose.service || fail_backup "Seafile stack is inactive"
+    all_containers=(seafile-mariadb seafile-redis seafile seafile-seasearch seafile-notification seafile-metadata seafile-onlyoffice)
+    for container in "''${all_containers[@]}"; do
+      "$systemctl_command" is-active --quiet "docker-$container.service" \
+        || fail_backup "Seafile unit docker-$container.service is inactive"
+    done
     SEAFILE_MAINTENANCE_LOCK_HELD=1 "$health_command" || fail_backup "Seafile stack is unhealthy"
     if snapshot_exists || path_present "$owner_marker"; then fail_backup "reserved snapshot or ownership marker already exists"; fi
 
@@ -593,7 +593,6 @@ let
     snapshot_created=0
     marker_written=0
     stopped=()
-    all_containers=(seafile-mariadb seafile-redis seafile seafile-seasearch seafile-notification seafile-metadata seafile-onlyoffice)
     for container in "''${all_containers[@]}"; do
       [ "$("$docker_command" inspect --format '{{.State.Running}}' "$container")" = true ] \
         || fail_backup "$container is not running"
@@ -601,16 +600,30 @@ let
     onlyoffice_original=1
 
     stop_gracefully() {
-      local container="$1"
-      "$docker_command" kill --signal TERM "$container" >/dev/null
+      local container="$1" running
+      local unit="docker-$container.service"
       stopped+=("$container")
+      "$systemctl_command" stop "$unit"
       [ "''${SEAFILE_TEST_NO_SLEEP:-0}" != 1 ] || return 0
       for _ in $(seq 1 120); do
-        [ "$("$docker_command" inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" = false ] \
-          && return 0
+        if ! running="$("$docker_command" inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" \
+          || [ "$running" = false ]; then
+          return 0
+        fi
         sleep 1
       done
-      fail_backup "$container did not stop after TERM; refusing SIGKILL"
+      fail_backup "$container did not stop cleanly"
+    }
+
+    wait_container_healthy() {
+      local container="$1" health
+      for _ in $(seq 1 1800); do
+        health="$("$docker_command" inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || true)"
+        [ "$health" != healthy ] || return 0
+        [ "''${SEAFILE_TEST_NO_SLEEP:-0}" != 1 ] || break
+        sleep 1
+      done
+      fail_backup "$container did not become healthy after restart"
     }
 
     was_stopped() {
@@ -622,25 +635,15 @@ let
     }
 
     restart_owned() {
-      local mapping container service
+      local container
       if [ "$onlyoffice_prepare_attempted" -eq 1 ] && [ "$onlyoffice_original" -eq 1 ] \
         && ! was_stopped seafile-onlyoffice; then
         stop_gracefully seafile-onlyoffice || return $?
       fi
-      for mapping in \
-        seafile-mariadb:database \
-        seafile-redis:redis \
-        seafile:seafile \
-        seafile-seasearch:seasearch \
-        seafile-notification:notification \
-        seafile-metadata:metadata \
-        seafile-onlyoffice:onlyoffice
-      do
-        container="''${mapping%%:*}"
-        service="''${mapping#*:}"
+      for container in "''${all_containers[@]}"; do
         if was_stopped "$container"; then
-          compose_established up --detach --no-deps --no-recreate --wait --wait-timeout 1800 "$service" \
-            || return $?
+          "$systemctl_command" start "docker-$container.service" || return $?
+          wait_container_healthy "$container" || return $?
         fi
       done
       stopped=()

@@ -10,9 +10,19 @@
 let
   seafile = wardenConfig.shulker.system.modules.seafile;
   seafileConfigService = services."seafile-config";
-  seafileComposeService = services."seafile-compose";
-  seafilePullService = services."seafile-image-pull";
+  seafileNetworkService = services."docker-network-seafile";
   seafileStateService = services."seafile-state";
+  seafileTarget = wardenConfig.systemd.targets.seafile;
+  ociContainers = wardenConfig.virtualisation.oci-containers.containers;
+  seafileContainerNames = [
+    "seafile"
+    "seafile-mariadb"
+    "seafile-metadata"
+    "seafile-notification"
+    "seafile-onlyoffice"
+    "seafile-redis"
+    "seafile-seasearch"
+  ];
   systemPackageNames = map pkgs.lib.getName wardenConfig.environment.systemPackages;
   seafileBootstrapPackageNames = [
     "seafile-list-users"
@@ -97,8 +107,12 @@ in
     assert
       wardenConfig.services.onepassword-secrets.secrets.seafileEnv.services == [
         "seafile-config"
-        "seafile-image-pull"
-        "seafile-compose"
+        "docker-seafile-redis"
+        "docker-seafile"
+        "docker-seafile-seasearch"
+        "docker-seafile-notification"
+        "docker-seafile-metadata"
+        "docker-seafile-onlyoffice"
       ];
     pkgs.runCommand "seafile-core-contract" { } ''
       touch "$out"
@@ -141,27 +155,6 @@ in
         ];
         text = seafile.reconcileRuntimeConfigScript;
       };
-      composeStartPackage = pkgs.writeShellApplication {
-        name = "seafile-compose-start";
-        runtimeInputs = [
-          pkgs.coreutils
-          pkgs.findutils
-          pkgs.gnugrep
-          pkgs.util-linux
-        ];
-        text = builtins.unsafeDiscardStringContext (
-          builtins.replaceStrings
-            [
-              (toString seafile.composeFile)
-              (toString seafile.bootstrapComposeFile)
-            ]
-            [
-              "/unused/seafile-compose.yml"
-              "/unused/seafile-bootstrap-compose.yml"
-            ]
-            seafile.composeStartScript
-        );
-      };
     in
     pkgs.runCommand "seafile-runtime-state-machine-contract"
       {
@@ -180,24 +173,23 @@ in
         ${pkgs.bash}/bin/bash ${../tests/seafile-runtime-state-machine.sh} \
           ${validator} \
           ${rendererPackage}/bin/seafile-render-runtime-config \
-          ${reconcilerPackage}/bin/seafile-reconcile-runtime-config \
-          ${composeStartPackage}/bin/seafile-compose-start
+          ${reconcilerPackage}/bin/seafile-reconcile-runtime-config
         touch "$out"
       '';
 
   seafile-stack-contract =
     let
-      compose = seafile.composeConfig;
-      services' = compose.services;
-      environmentKeys = service: builtins.attrNames (service.environment or { });
-      publications = pkgs.lib.concatMap (service: service.ports or [ ]) (builtins.attrValues services');
-      secretFixtureValues = [
-        "fixture-root-secret"
-        "fixture-database-secret"
-        "fixture-redis-secret"
-        "fixture-jwt-secret"
-      ];
-      composeJson = builtins.toJSON compose;
+      seafileOci = pkgs.lib.genAttrs seafileContainerNames (name: ociContainers.${name});
+      environmentKeys = container: builtins.attrNames (container.environment or { });
+      publications = pkgs.lib.concatMap (name: seafileOci.${name}.ports or [ ]) seafileContainerNames;
+      hasOption = option: container: builtins.elem option (container.extraOptions or [ ]);
+      hasOptionPrefix =
+        prefix: container:
+        pkgs.lib.any (option: pkgs.lib.hasPrefix prefix option) (container.extraOptions or [ ]);
+      networkOptions =
+        container:
+        pkgs.lib.filter (option: pkgs.lib.hasPrefix "--network=" option) (container.extraOptions or [ ]);
+      ociJson = builtins.toJSON seafileOci;
       # Adapt container paths only; keep entrypoint text available for portability checks.
       redisStartScriptUnderTest = pkgs.writeText "seafile-start-redis-under-test" (
         seafile.redisStartScriptText
@@ -216,21 +208,19 @@ in
           ]
           seafile.redisStartScriptText
       );
-      notificationHealthCommand = builtins.elemAt services'.notification.healthcheck.test 3;
       notificationHealthProbeUnderTest = pkgs.writeTextFile {
         name = "seafile-notification-health-probe-under-test";
         executable = true;
         text = ''
           #!${pkgs.bash}/bin/bash
           set -e
-          ${builtins.replaceStrings [ "$$" ] [ "$" ] (
-            builtins.replaceStrings
-              [
-                "exec 3<>/dev/tcp/127.0.0.1/8083; printf 'GET /ping HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3; "
-              ]
-              [ ''exec 3<"$1"; '' ]
-              notificationHealthCommand
-          )}
+          ${builtins.replaceStrings
+            [
+              ''exec 3<>/dev/tcp/127.0.0.1/8083; printf "GET /ping HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3; ''
+            ]
+            [ ''exec 3<"$1"; '' ]
+            seafile.notificationHealthCommand
+          }
         '';
       };
       # Matching, ambiguous, and changed entrypoints test the pinned-image patch boundary.
@@ -377,270 +367,226 @@ in
         '';
       };
     in
-    # The exact component and network sets prevent accidental exposure or stack expansion.
-    assert compose.name == "seafile";
+    # The exact component, network, and systemd unit sets prevent accidental exposure or stack drift.
+    assert pkgs.lib.all (name: builtins.hasAttr name ociContainers) seafileContainerNames;
+    assert !(builtins.hasAttr "seafile-compose" services);
+    assert !(builtins.hasAttr "seafile-image-pull" services);
+    assert !(builtins.hasAttr "seafile-compose-recovery" services);
+    assert !(builtins.hasAttr "seafile-compose-recovery" wardenConfig.systemd.timers);
+    assert seafileTarget.wantedBy == [ "multi-user.target" ];
+    assert pkgs.lib.hasInfix "seafile-net" seafileNetworkService.script;
+    assert pkgs.lib.hasInfix "seafile-net-egress" seafileNetworkService.script;
+    assert pkgs.lib.hasInfix "--internal" seafileNetworkService.script;
     assert
-      builtins.attrNames services' == [
-        "database"
-        "metadata"
-        "notification"
-        "onlyoffice"
-        "redis"
-        "seafile"
-        "seasearch"
+      networkOptions seafileOci."seafile" == [
+        "--network=name=seafile-net,alias=seafile"
+        "--network=name=seafile-net-egress,alias=seafile"
+      ];
+    assert seafileOci."seafile".environment.SEAFILE_LOG_TO_STDOUT == "true";
+    assert hasOption
+      "--health-cmd=pgrep -f '[s]eafevents.main' >/dev/null && curl --fail --silent http://127.0.0.1:80/ >/dev/null"
+      seafileOci."seafile";
+    assert
+      networkOptions seafileOci."seafile-onlyoffice" == [
+        "--network=name=seafile-net,alias=onlyoffice"
+        "--network=name=seafile-net-egress,alias=onlyoffice"
       ];
     assert
-      map (name: services'.${name}.container_name) (builtins.attrNames services') == [
-        "seafile-mariadb"
-        "seafile-metadata"
-        "seafile-notification"
-        "seafile-onlyoffice"
-        "seafile-redis"
-        "seafile"
-        "seafile-seasearch"
+      networkOptions seafileOci."seafile-notification" == [
+        "--network=name=seafile-net,alias=notification"
+        "--network=name=seafile-net-egress,alias=notification"
       ];
     assert
-      compose.networks == {
-        seafile-net-egress = {
-          name = "seafile-net-egress";
-          internal = false;
-        };
-        seafile-net = {
-          name = "seafile-net";
-          internal = true;
-        };
-      };
+      networkOptions seafileOci."seafile-mariadb" == [ "--network=name=seafile-net,alias=database" ];
+    assert networkOptions seafileOci."seafile-redis" == [ "--network=name=seafile-net,alias=redis" ];
     assert
-      services'.seafile.networks == [
-        "seafile-net"
-        "seafile-net-egress"
-      ];
-    assert services'.seafile.environment.SEAFILE_LOG_TO_STDOUT == "true";
+      networkOptions seafileOci."seafile-seasearch" == [ "--network=name=seafile-net,alias=seasearch" ];
     assert
-      services'.seafile.healthcheck.test == [
-        "CMD-SHELL"
-        "pgrep -f '[s]eafevents.main' >/dev/null && curl --fail --silent http://127.0.0.1:80/ >/dev/null"
-      ];
-    assert
-      services'.onlyoffice.networks == [
-        "seafile-net"
-        "seafile-net-egress"
-      ];
-    assert
-      services'.notification.networks == [
-        "seafile-net"
-        "seafile-net-egress"
-      ];
-    assert pkgs.lib.all (name: services'.${name}.networks == [ "seafile-net" ]) [
-      "database"
-      "redis"
-      "seasearch"
-      "metadata"
-    ];
+      networkOptions seafileOci."seafile-metadata" == [ "--network=name=seafile-net,alias=metadata" ];
     assert
       publications == [
+        "127.0.0.1:23239:80/tcp"
         "127.0.0.1:23241:8083/tcp"
         "127.0.0.1:23240:80/tcp"
-        "127.0.0.1:23239:80/tcp"
       ];
-    assert pkgs.lib.all (service: service.restart == "no") (builtins.attrValues services');
-    assert pkgs.lib.all (service: !(service.privileged or false)) (builtins.attrValues services');
-    # Bind mounts and environment allowlists enforce per-container state and secret access.
-    assert services'.redis.tmpfs == [ "/run/redis" ];
-    assert services'.redis.entrypoint == [ "/usr/local/sbin/seafile-start-redis" ];
-    assert services'.redis.command == [ "/run/redis/redis.conf" ];
+    assert pkgs.lib.all (container: container.log-driver == "journald") (
+      builtins.attrValues seafileOci
+    );
+    assert pkgs.lib.all (container: container.pull == "missing") (builtins.attrValues seafileOci);
+    assert pkgs.lib.all (hasOption "--stop-timeout=120") (builtins.attrValues seafileOci);
+    assert pkgs.lib.all (container: !(container.privileged or false)) (builtins.attrValues seafileOci);
+    # Bind mounts and environmentFiles allowlists enforce per-container state and least-privilege secret access.
+    assert hasOption "--tmpfs=/run/redis" seafileOci."seafile-redis";
+    assert seafileOci."seafile-redis".entrypoint == "/usr/local/sbin/seafile-start-redis";
+    assert seafileOci."seafile-redis".cmd == [ "/run/redis/redis.conf" ];
     assert
-      services'.seafile.volumes == [
+      seafileOci."seafile-redis".volumes == [
+        "${seafile.redisStartScript}:/usr/local/sbin/seafile-start-redis:ro"
+      ];
+    assert
+      seafileOci."seafile".volumes == [
         "/storage/flash/seafile/shared:/shared"
         "/run/seafile-app:/run/seafile:ro"
       ];
     assert
-      services'.database.volumes == [
+      seafileOci."seafile-mariadb".volumes == [
         "/storage/flash/seafile/database:/var/lib/mysql"
       ];
     assert
-      services'.seasearch.volumes == [
+      seafileOci."seafile-seasearch".volumes == [
         "/storage/flash/seafile/search:/opt/seasearch/data"
-        {
-          type = "bind";
-          source = toString seafile.seasearchStartScript;
-          target = "/usr/local/sbin/seafile-start-seasearch";
-          read_only = true;
-          bind.create_host_path = false;
-        }
+        "${seafile.seasearchStartScript}:/usr/local/sbin/seafile-start-seasearch:ro"
       ];
     assert
-      services'.notification.volumes == [
+      seafileOci."seafile-notification".volumes == [
         "/storage/flash/seafile/shared/seafile/logs:/shared/seafile/logs"
       ];
     assert
-      services'.metadata.volumes == [
+      seafileOci."seafile-metadata".volumes == [
         "/storage/flash/seafile/shared:/shared"
         "/run/seafile-metadata:/run/seafile:ro"
-        {
-          type = "bind";
-          source = toString seafile.metadataStartScript;
-          target = "/usr/local/sbin/seafile-start-metadata";
-          read_only = true;
-          bind.create_host_path = false;
-        }
+        "${seafile.metadataStartScript}:/usr/local/sbin/seafile-start-metadata:ro"
       ];
     assert
-      map (volume: volume.source) (
-        builtins.filter (volume: builtins.isAttrs volume) services'.onlyoffice.volumes
-      ) == [
-        "/storage/flash/seafile/onlyoffice/logs"
-        "/storage/flash/seafile/onlyoffice/data"
-        "/storage/flash/seafile/onlyoffice/lib"
-        (toString seafile.onlyOfficeConfig)
+      seafileOci."seafile-onlyoffice".volumes == [
+        "/storage/flash/seafile/onlyoffice/logs:/var/log/onlyoffice"
+        "/storage/flash/seafile/onlyoffice/data:/var/www/onlyoffice/Data"
+        "/storage/flash/seafile/onlyoffice/lib:/var/lib/onlyoffice"
+        "${seafile.onlyOfficeConfig}:/etc/onlyoffice/documentserver/local-production-linux.json:ro"
       ];
-    assert pkgs.lib.all (volume: volume.bind.create_host_path == false) (
-      builtins.filter (volume: builtins.isAttrs volume) services'.onlyoffice.volumes
-    );
-    assert environmentKeys services'.redis == [ "REDIS_PASSWORD" ];
+    assert seafileOci."seafile-mariadb".environmentFiles == [ ];
+    assert seafileOci."seafile-redis".environmentFiles == [ "/run/seafile-host/redis.env" ];
+    assert seafileOci."seafile".environmentFiles == [ "/run/seafile-host/seafile.env" ];
+    assert seafileOci."seafile-seasearch".environmentFiles == [ "/run/seafile-host/seasearch.env" ];
     assert
-      environmentKeys services'.onlyoffice == [
+      seafileOci."seafile-notification".environmentFiles == [ "/run/seafile-host/notification.env" ];
+    assert seafileOci."seafile-metadata".environmentFiles == [ "/run/seafile-host/metadata.env" ];
+    assert seafileOci."seafile-onlyoffice".environmentFiles == [ "/run/seafile-host/onlyoffice.env" ];
+    assert environmentKeys seafileOci."seafile-redis" == [ ];
+    assert
+      environmentKeys seafileOci."seafile-onlyoffice" == [
         "EXAMPLE_ENABLED"
         "JWT_ENABLED"
-        "JWT_SECRET"
       ];
     assert
-      environmentKeys services'.notification == [
-        "JWT_PRIVATE_KEY"
+      environmentKeys seafileOci."seafile-notification" == [
         "NOTIFICATION_SERVER_LOG_LEVEL"
         "SEAFILE_LOG_TO_STDOUT"
         "SEAFILE_MYSQL_DB_CCNET_DB_NAME"
         "SEAFILE_MYSQL_DB_HOST"
-        "SEAFILE_MYSQL_DB_PASSWORD"
         "SEAFILE_MYSQL_DB_PORT"
         "SEAFILE_MYSQL_DB_SEAFILE_DB_NAME"
         "SEAFILE_MYSQL_DB_USER"
       ];
     assert
-      environmentKeys services'.metadata == [
+      environmentKeys seafileOci."seafile-metadata" == [
         "CACHE_PROVIDER"
-        "JWT_PRIVATE_KEY"
         "MD_CHECK_UPDATE_INTERVAL"
         "MD_FILE_COUNT_LIMIT"
         "MD_MAX_CACHE_SIZE"
         "MD_STORAGE_TYPE"
         "REDIS_HOST"
-        "REDIS_PASSWORD"
         "REDIS_PORT"
         "SEAFILE_LOG_TO_STDOUT"
         "SEAFILE_MYSQL_DB_HOST"
-        "SEAFILE_MYSQL_DB_PASSWORD"
         "SEAFILE_MYSQL_DB_PORT"
         "SEAFILE_MYSQL_DB_SEAFILE_DB_NAME"
         "SEAFILE_MYSQL_DB_USER"
         "SEAF_SERVER_STORAGE_TYPE"
       ];
-    assert !(builtins.hasAttr "MYSQL_ROOT_PASSWORD" services'.database.environment);
+    assert !(builtins.hasAttr "MYSQL_ROOT_PASSWORD" seafileOci."seafile-mariadb".environment);
     assert
-      environmentKeys services'.seasearch == [
-        "SS_FIRST_ADMIN_PASSWORD"
-        "SS_FIRST_ADMIN_USER"
+      environmentKeys seafileOci."seafile-seasearch" == [
         "SS_LOG_LEVEL"
         "SS_LOG_TO_STDOUT"
         "SS_MAX_OBJ_CACHE_SIZE"
         "SS_STORAGE_TYPE"
       ];
     assert
-      services'.seasearch.environment.SS_FIRST_ADMIN_USER
-      == "\${INIT_SS_ADMIN_USER:?INIT_SS_ADMIN_USER is required}";
+      seafileOci."seafile-onlyoffice".environment.EXAMPLE_ENABLED == "false"
+      && seafileOci."seafile-onlyoffice".environment.JWT_ENABLED == "true";
     assert
-      services'.seasearch.environment.SS_FIRST_ADMIN_PASSWORD
-      == "\${INIT_SS_ADMIN_PASSWORD:?INIT_SS_ADMIN_PASSWORD is required}";
+      seafileOci."seafile".dependsOn == [
+        "seafile-mariadb"
+        "seafile-redis"
+      ];
     assert
-      seafile.bootstrapComposeConfig.services.database.environment.MYSQL_ROOT_PASSWORD
-      == "\${INIT_SEAFILE_MYSQL_ROOT_PASSWORD:?INIT_SEAFILE_MYSQL_ROOT_PASSWORD is required}";
-    assert !(builtins.hasAttr "seasearch" seafile.bootstrapComposeConfig.services);
+      seafileOci."seafile-notification".dependsOn == [
+        "seafile-mariadb"
+        "seafile"
+      ];
     assert
-      services'.onlyoffice.environment.EXAMPLE_ENABLED == "false"
-      && services'.onlyoffice.environment.JWT_ENABLED == "true";
-    assert
-      services'.seafile.depends_on.database.condition == "service_healthy"
-      && services'.seafile.depends_on.redis.condition == "service_healthy";
-    assert
-      services'.notification.depends_on.seafile.condition == "service_healthy"
-      && services'.metadata.depends_on.seafile.condition == "service_healthy";
-    assert pkgs.lib.all (value: !(pkgs.lib.hasInfix value composeJson)) secretFixtureValues;
-    assert pkgs.lib.all (forbidden: !(pkgs.lib.hasInfix forbidden composeJson)) [
+      seafileOci."seafile-metadata".dependsOn == [
+        "seafile-mariadb"
+        "seafile-redis"
+        "seafile"
+      ];
+    assert pkgs.lib.all (forbidden: !(pkgs.lib.hasInfix forbidden ociJson)) [
       "/storage/flash/immich"
       "caddy"
       "seadoc"
       "webdav"
       "elasticsearch"
       "network_mode"
-      "privileged"
+      ''"privileged":true''
     ];
     assert pkgs.lib.all (
       name:
-      services'.${name}.image == {
-        database = seafile.databaseImage;
-        metadata = seafile.metadataImage;
-        notification = seafile.notificationImage;
-        onlyoffice = seafile.onlyOfficeImage;
-        redis = seafile.redisImage;
-        seafile = seafile.seafileImage;
-        seasearch = seafile.seasearchImage;
+      seafileOci.${name}.image == {
+        "seafile-mariadb" = seafile.databaseImage;
+        "seafile-metadata" = seafile.metadataImage;
+        "seafile-notification" = seafile.notificationImage;
+        "seafile-onlyoffice" = seafile.onlyOfficeImage;
+        "seafile-redis" = seafile.redisImage;
+        "seafile" = seafile.seafileImage;
+        "seafile-seasearch" = seafile.seasearchImage;
       }
       .${name}
-    ) (builtins.attrNames services');
-    # Pull/config ordering and systemd recovery own the stack lifecycle.
-    assert seafilePullService.serviceConfig.Type == "oneshot";
-    assert seafilePullService.serviceConfig.RemainAfterExit;
-    assert seafilePullService.serviceConfig.TimeoutStartSec == 10800;
-    assert builtins.elem "COMPOSE_PARALLEL_LIMIT=1" seafilePullService.serviceConfig.Environment;
-    assert
-      seafilePullService.unitConfig.ConditionFileNotEmpty
-      == seafileComposeService.unitConfig.ConditionFileNotEmpty;
-    assert builtins.elem "seafile-image-pull.service" seafileComposeService.requires;
-    assert builtins.elem "seafile-config.service" seafileComposeService.requires;
-    assert builtins.elem "seafile-image-pull.service" seafileComposeService.after;
-    assert builtins.elem "seafile-config.service" seafileComposeService.after;
-    assert builtins.elem "docker.service" seafileComposeService.unitConfig.BindsTo;
-    assert seafileComposeService.serviceConfig.TimeoutStartSec > 1800;
-    assert builtins.hasAttr "seafile-compose-recovery" services;
-    assert builtins.hasAttr "seafile-compose-recovery" wardenConfig.systemd.timers;
+    ) seafileContainerNames;
+    # Native OCI systemd unit wiring owns startup ordering, config reload atomicity, and health waits.
+    assert pkgs.lib.all (
+      name:
+      let
+        unit = services."docker-${name}";
+      in
+      unit.partOf == [
+        "seafile.target"
+        "seafile-config.service"
+      ]
+      && builtins.elem "seafile.target" unit.wantedBy
+      && builtins.elem "docker-network-seafile.service" unit.requires
+      && builtins.elem "seafile-config.service" unit.requires
+      && builtins.elem "seafile-state.service" unit.requires
+      && builtins.elem "docker-network-seafile.service" unit.after
+      && builtins.elem "seafile-config.service" unit.after
+      && builtins.elem "seafile-state.service" unit.after
+      && unit.unitConfig.RequiresMountsFor == seafile.stateDir
+      && (unit.unitConfig.ConditionFileNotEmpty or "") != ""
+    ) seafileContainerNames;
     assert !(builtins.elem seafile.port wardenConfig.networking.firewall.allowedTCPPorts);
     assert !(builtins.elem seafile.onlyOfficePort wardenConfig.networking.firewall.allowedTCPPorts);
     assert !(builtins.elem seafile.notificationPort wardenConfig.networking.firewall.allowedTCPPorts);
-    assert
-      services'.database.healthcheck.test == [
-        "CMD"
-        "/usr/bin/timeout"
-        "--signal=TERM"
-        "--kill-after=1s"
-        "4s"
-        "/usr/local/bin/healthcheck.sh"
-        "--connect"
-        "--mariadbupgrade"
-        "--innodb_initialized"
-      ];
-    assert services'.database.healthcheck.timeout == "8s";
-    assert
-      services'.notification.healthcheck.test == [
-        "CMD"
-        "/bin/bash"
-        "-ec"
-        "exec 3<>/dev/tcp/127.0.0.1/8083; printf 'GET /ping HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3; IFS= read -r -u 3 status; [[ \"$$status\" == HTTP/*\" 200 \"* ]]; while IFS= read -r -u 3 header; do [[ \"$$header\" != $$'\\r' ]] || break; done; body=; IFS= read -r -u 3 body || [[ -n \"$$body\" ]]; [[ \"$$body\" == '{\"ret\": \"pong\"}' ]]"
-      ];
-    assert services'.metadata.init;
-    assert services'.metadata.command == [ "/usr/local/sbin/seafile-start-metadata" ];
-    assert !(builtins.hasAttr "TINI_KILL_PROCESS_GROUP" services'.metadata.environment);
+    assert hasOption
+      "--health-cmd=/usr/bin/timeout --signal=TERM --kill-after=1s 4s /usr/local/bin/healthcheck.sh --connect --mariadbupgrade --innodb_initialized"
+      seafileOci."seafile-mariadb";
+    assert hasOption "--health-timeout=8s" seafileOci."seafile-mariadb";
+    assert !(pkgs.lib.hasInfix "'" seafile.notificationHealthCommand);
+    assert hasOption "--health-cmd=/bin/bash -ec '${seafile.notificationHealthCommand}'"
+      seafileOci."seafile-notification";
+    assert hasOption "--init" seafileOci."seafile-metadata";
+    assert seafileOci."seafile-metadata".cmd == [ "/usr/local/sbin/seafile-start-metadata" ];
+    assert !(builtins.hasAttr "TINI_KILL_PROCESS_GROUP" seafileOci."seafile-metadata".environment);
     assert
       seafile.metadataEntrypointHash
       == "cd9a0609e3928af93c4601a9565ea9e0e3795915c206d1bd6375eb6e55649f98";
-    assert services'.seasearch.init;
-    assert services'.seasearch.command == [ "/usr/local/sbin/seafile-start-seasearch" ];
-    assert
-      services'.seasearch.healthcheck.test == [
-        "CMD"
-        "/bin/bash"
-        "-ec"
-        "token=$$(printf '%s:%s' \"$$SS_FIRST_ADMIN_USER\" \"$$SS_FIRST_ADMIN_PASSWORD\" | /usr/bin/base64 | /usr/bin/tr -d '\\n'); exec 3<>/dev/tcp/127.0.0.1/4080; printf 'GET /api/permissions HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\nAuthorization: Basic %s\\r\\nConnection: close\\r\\n\\r\\n' \"$$token\" >&3; IFS= read -r -u 3 status; [[ \"$$status\" == HTTP/*\" 200 \"* ]]"
-      ];
+    assert hasOption "--init" seafileOci."seafile-seasearch";
+    assert seafileOci."seafile-seasearch".cmd == [ "/usr/local/sbin/seafile-start-seasearch" ];
+    assert !(pkgs.lib.hasInfix "'" seafile.seasearchHealthCommand);
+    assert hasOption "--health-cmd=/bin/bash -ec '${seafile.seasearchHealthCommand}'"
+      seafileOci."seafile-seasearch";
+    assert hasOptionPrefix "--health-cmd=" seafileOci."seafile-redis";
+    assert hasOptionPrefix "--health-cmd=" seafileOci."seafile-metadata";
+    assert hasOptionPrefix "--health-cmd=" seafileOci."seafile-onlyoffice";
     assert
       seafile.seasearchEntrypointHash
       == "6e091fbbe7453bb577f2243b85bbae36735a8a22339677ad9d1a052ef3304995";
@@ -837,6 +783,8 @@ in
     assert pkgs.lib.hasInfix "/run/seafile-metadata" seafile.runtimeConfigContractText;
     assert pkgs.lib.hasInfix "RuntimeDirectoryPreserve" seafile.runtimeConfigContractText;
     assert pkgs.lib.hasInfix "--container-project" seafile.renderRuntimeConfigScript;
+    assert pkgs.lib.hasInfix "label=shulker.seafile.stack=$container_project"
+      seafile.renderRuntimeConfigScript;
     assert pkgs.lib.hasInfix "label=com.docker.compose.project=$container_project"
       seafile.renderRuntimeConfigScript;
     pkgs.runCommand "seafile-secret-contract" { } ''
@@ -933,7 +881,7 @@ in
     assert pkgs.lib.all (name: builtins.elem name systemPackageNames) seafileBootstrapPackageNames;
     assert builtins.length seafileBootstrapPackages == builtins.length seafileBootstrapPackageNames;
     assert pkgs.lib.hasInfix "/run/lock/seafile-maintenance.lock" contract;
-    assert pkgs.lib.hasInfix "com.docker.compose.project" contract;
+    assert pkgs.lib.hasInfix "shulker.seafile.stack" contract;
     assert pkgs.lib.hasInfix "SEAFILE_ADMIN_USER_ID" contract;
     assert pkgs.lib.hasInfix "SocialAuthUser" contract;
     assert pkgs.lib.hasInfix "provider=\"pocket-id\"" contract;

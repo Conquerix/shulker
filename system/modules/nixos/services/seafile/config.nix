@@ -258,11 +258,15 @@ let
 
         docker_command="''${SEAFILE_DOCKER_COMMAND:-docker}"
         set +e
-        live_containers="$($docker_command ps --quiet --filter "label=com.docker.compose.project=$container_project" 2>/dev/null)"
-        docker_status=$?
+        live_oci_containers="$($docker_command ps --quiet --filter "label=shulker.seafile.stack=$container_project" 2>/dev/null)"
+        docker_oci_status=$?
+        live_compose_containers="$($docker_command ps --quiet --filter "label=com.docker.compose.project=$container_project" 2>/dev/null)"
+        docker_compose_status=$?
         set -e
-        [ "$docker_status" -eq 0 ] || fail_render "owned-container state could not be verified"
-        [ -z "$live_containers" ] || fail_render "owned containers are still running"
+        [ "$docker_oci_status" -eq 0 ] && [ "$docker_compose_status" -eq 0 ] \
+          || fail_render "owned-container state could not be verified"
+        [ -z "$live_oci_containers" ] && [ -z "$live_compose_containers" ] \
+          || fail_render "owned containers are still running"
 
         expected_owner="''${SEAFILE_EXPECTED_OWNER:-0:0}"
         prepare_directory() {
@@ -295,7 +299,9 @@ let
           done < <(find "$path" -mindepth 1 -maxdepth 1 -print0)
         }
 
-        reject_unexpected_paths "$host_dir" bootstrap.environment compose.environment environment
+        reject_unexpected_paths "$host_dir" \
+          bootstrap.environment compose.environment environment \
+          redis.env seafile.env seasearch.env notification.env metadata.env onlyoffice.env
         reject_unexpected_paths "$app_dir" \
           seafile.env seahub_settings.py seafevents.conf seafile.conf seafdav.conf
         reject_unexpected_paths "$metadata_dir" seafile.conf
@@ -318,6 +324,12 @@ let
         validate_existing_destination "$host_dir/bootstrap.environment" 400
         validate_existing_destination "$host_dir/compose.environment" 400
         validate_existing_destination "$host_dir/environment" 400
+        validate_existing_destination "$host_dir/redis.env" 400
+        validate_existing_destination "$host_dir/seafile.env" 400
+        validate_existing_destination "$host_dir/seasearch.env" 400
+        validate_existing_destination "$host_dir/notification.env" 400
+        validate_existing_destination "$host_dir/metadata.env" 400
+        validate_existing_destination "$host_dir/onlyoffice.env" 400
         validate_existing_destination "$app_dir/seafile.env" 400
         validate_existing_destination "$app_dir/seahub_settings.py" 400
         validate_existing_destination "$app_dir/seafevents.conf" 400
@@ -329,6 +341,12 @@ let
         host_bootstrap="$(mktemp "$host_dir/.bootstrap.environment.XXXXXX")"
         compose_environment="$(mktemp "$host_dir/.compose.environment.XXXXXX")"
         host_environment="$(mktemp "$host_dir/.environment.XXXXXX")"
+        redis_env="$(mktemp "$host_dir/.redis.env.XXXXXX")"
+        host_seafile_env="$(mktemp "$host_dir/.seafile.env.XXXXXX")"
+        seasearch_env="$(mktemp "$host_dir/.seasearch.env.XXXXXX")"
+        notification_env="$(mktemp "$host_dir/.notification.env.XXXXXX")"
+        metadata_env="$(mktemp "$host_dir/.metadata.env.XXXXXX")"
+        onlyoffice_env="$(mktemp "$host_dir/.onlyoffice.env.XXXXXX")"
         app_environment="$(mktemp "$app_dir/.seafile.env.XXXXXX")"
         seahub_settings="$(mktemp "$app_dir/.seahub_settings.py.XXXXXX")"
         seafevents="$(mktemp "$app_dir/.seafevents.conf.XXXXXX")"
@@ -339,6 +357,7 @@ let
 
         cleanup_render() {
           rm -f -- "$normalized" "$host_bootstrap" "$compose_environment" "$host_environment" \
+            "$redis_env" "$host_seafile_env" "$seasearch_env" "$notification_env" "$metadata_env" "$onlyoffice_env" \
             "$app_environment" "$seahub_settings" "$seafevents" \
             "$seafile_conf" "$seafdav_conf" "''${metadata_conf:-}"
           if [ "$metadata_open" -eq 1 ]; then
@@ -380,6 +399,21 @@ let
         for key in "''${bootstrap_keys[@]}"; do emit_key "$host_bootstrap" "$key"; done
         : >"$host_environment"
         for key in "''${established_keys[@]}"; do emit_key "$host_environment" "$key"; done
+        : >"$redis_env"
+        emit_key "$redis_env" REDIS_PASSWORD
+        cp "$host_environment" "$host_seafile_env"
+        : >"$seasearch_env"
+        printf '%s=%s\n' SS_FIRST_ADMIN_USER "''${values[INIT_SS_ADMIN_USER]}" >>"$seasearch_env"
+        printf '%s=%s\n' SS_FIRST_ADMIN_PASSWORD "''${values[INIT_SS_ADMIN_PASSWORD]}" >>"$seasearch_env"
+        : >"$notification_env"
+        emit_key "$notification_env" SEAFILE_MYSQL_DB_PASSWORD
+        emit_key "$notification_env" JWT_PRIVATE_KEY
+        : >"$metadata_env"
+        emit_key "$metadata_env" JWT_PRIVATE_KEY
+        emit_key "$metadata_env" SEAFILE_MYSQL_DB_PASSWORD
+        emit_key "$metadata_env" REDIS_PASSWORD
+        : >"$onlyoffice_env"
+        printf '%s=%s\n' JWT_SECRET "''${values[ONLYOFFICE_JWT_SECRET]}" >>"$onlyoffice_env"
         cp "$host_environment" "$app_environment"
         cp "$host_environment" "$compose_environment"
         printf '%s=%s\n' INIT_SS_ADMIN_USER "''${values[INIT_SS_ADMIN_USER]}" >>"$compose_environment"
@@ -429,6 +463,7 @@ let
     EOF
 
         chmod 0400 "$normalized" "$host_bootstrap" "$compose_environment" "$host_environment" \
+          "$redis_env" "$host_seafile_env" "$seasearch_env" "$notification_env" "$metadata_env" "$onlyoffice_env" \
           "$app_environment" "$seahub_settings" "$seafevents"
         chmod 0444 "$seafile_conf" "$seafdav_conf"
 
@@ -438,6 +473,18 @@ let
           || fail_render "established environment has an unexpected key count"
         [ "$(wc -l <"$compose_environment")" -eq 11 ] \
           || fail_render "Compose environment has an unexpected key count"
+        [ "$(wc -l <"$redis_env")" -eq 1 ] \
+          || fail_render "Redis environment has an unexpected key count"
+        [ "$(wc -l <"$host_seafile_env")" -eq 9 ] \
+          || fail_render "Seafile environment has an unexpected key count"
+        [ "$(wc -l <"$seasearch_env")" -eq 2 ] \
+          || fail_render "SeaSearch environment has an unexpected key count"
+        [ "$(wc -l <"$notification_env")" -eq 2 ] \
+          || fail_render "Notification environment has an unexpected key count"
+        [ "$(wc -l <"$metadata_env")" -eq 3 ] \
+          || fail_render "Metadata environment has an unexpected key count"
+        [ "$(wc -l <"$onlyoffice_env")" -eq 1 ] \
+          || fail_render "OnlyOffice environment has an unexpected key count"
         grep -F -x '[SEASEARCH]' "$seafevents" >/dev/null \
           || fail_render "SeaSearch configuration is incomplete"
         grep -F -x 'seasearch_url = http://seafile-seasearch:4080' "$seafevents" >/dev/null \
@@ -472,6 +519,12 @@ let
         mv -fT -- "$host_bootstrap" "$host_dir/bootstrap.environment"
         mv -fT -- "$compose_environment" "$host_dir/compose.environment"
         mv -fT -- "$host_environment" "$host_dir/environment"
+        mv -fT -- "$redis_env" "$host_dir/redis.env"
+        mv -fT -- "$host_seafile_env" "$host_dir/seafile.env"
+        mv -fT -- "$seasearch_env" "$host_dir/seasearch.env"
+        mv -fT -- "$notification_env" "$host_dir/notification.env"
+        mv -fT -- "$metadata_env" "$host_dir/metadata.env"
+        mv -fT -- "$onlyoffice_env" "$host_dir/onlyoffice.env"
         mv -fT -- "$app_environment" "$app_dir/seafile.env"
         mv -fT -- "$seahub_settings" "$app_dir/seahub_settings.py"
         mv -fT -- "$seafevents" "$app_dir/seafevents.conf"
@@ -548,11 +601,15 @@ let
 
     docker_command="''${SEAFILE_DOCKER_COMMAND:-docker}"
     set +e
-    live_containers="$($docker_command ps --quiet --filter label=com.docker.compose.project=seafile 2>/dev/null)"
-    docker_status=$?
+    live_oci_containers="$($docker_command ps --quiet --filter label=shulker.seafile.stack=seafile 2>/dev/null)"
+    docker_oci_status=$?
+    live_compose_containers="$($docker_command ps --quiet --filter label=com.docker.compose.project=seafile 2>/dev/null)"
+    docker_compose_status=$?
     set -e
-    [ "$docker_status" -eq 0 ] || fail_reconcile "owned-container state could not be verified"
-    [ -z "$live_containers" ] || fail_reconcile "owned containers are still running"
+    [ "$docker_oci_status" -eq 0 ] && [ "$docker_compose_status" -eq 0 ] \
+      || fail_reconcile "owned-container state could not be verified"
+    [ -z "$live_oci_containers" ] && [ -z "$live_compose_containers" ] \
+      || fail_reconcile "owned containers are still running"
 
     expected_owner="''${SEAFILE_EXPECTED_OWNER:-0:0}"
     [ -d "$app_dir" ] && [ ! -L "$app_dir" ] || fail_reconcile "runtime application directory is unsafe"
@@ -807,18 +864,28 @@ in
 
     systemd.services.seafile-config = {
       description = "Render protected Seafile runtime configuration";
+      partOf = [ "seafile.target" ];
+      wantedBy = [ "seafile.target" ];
       requires = [
         "opnix-secrets.service"
         "seafile-state.service"
+        "docker.service"
       ];
       after = [
         "opnix-secrets.service"
         "seafile-state.service"
+        "docker.service"
       ];
       before = [
         "borgmatic.service"
-        "seafile-image-pull.service"
-        "seafile-compose.service"
+        "seafile.target"
+        "docker-seafile-mariadb.service"
+        "docker-seafile-redis.service"
+        "docker-seafile.service"
+        "docker-seafile-seasearch.service"
+        "docker-seafile-notification.service"
+        "docker-seafile-metadata.service"
+        "docker-seafile-onlyoffice.service"
         "seafile-backup-prepare.service"
         "seafile-maintenance.service"
       ];

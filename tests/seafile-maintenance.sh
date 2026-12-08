@@ -114,7 +114,7 @@ write_bash_stub "$bin/systemctl" <<'EOF'
 set -euo pipefail
 printf 'systemctl %s\n' "$*" >>"${STUB_CALLS:?}"
 case "$*" in
-	'is-active --quiet seafile-compose.service')
+	'is-active --quiet docker-seafile-mariadb.service'|'is-active --quiet docker-seafile-redis.service'|'is-active --quiet docker-seafile.service'|'is-active --quiet docker-seafile-seasearch.service'|'is-active --quiet docker-seafile-notification.service'|'is-active --quiet docker-seafile-metadata.service'|'is-active --quiet docker-seafile-onlyoffice.service')
 		[ "${STUB_FAIL:-}" != inactive ]
 		;;
 	'show --property Result --value borgmatic.service')
@@ -514,8 +514,8 @@ expect_failure() {
 }
 
 # Each health dependency must fail independently with its own bounded diagnostic.
-expect_failure inactive 'Seafile Compose service is not active'
-expect_failure compose 'Seafile does not have exactly seven running Compose services'
+expect_failure inactive 'Seafile unit docker-seafile'
+expect_failure compose 'Seafile does not have exactly seven running stack services'
 expect_failure sql 'Seafile SQL probe failed'
 expect_failure redis 'Seafile Redis probe failed'
 expect_failure seafile 'Seafile HTTP probe failed'

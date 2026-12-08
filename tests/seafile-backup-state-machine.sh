@@ -62,7 +62,13 @@ set -euo pipefail
 printf 'systemctl:%s\n' "$*" >>"$STUB_EVENTS"
 case "$1" in
 	is-active) [ "${STUB_STACK_ACTIVE:-1}" = 1 ] ;;
-	start) ;;
+	stop) [ "${STUB_STOP_FAIL:-0}" = 0 ] || exit 75 ;;
+	start)
+		unit="${*: -1}"
+		if [ "${STUB_SYSTEMCTL_FAIL_UNIT:-}" = "$unit" ]; then
+			exit 75
+		fi
+		;;
 	*) echo "unexpected systemctl invocation: $*" >&2; exit 64 ;;
 esac
 EOF
@@ -109,6 +115,8 @@ case "$1" in
 		fi
 		if [[ "$*" == *'{{.State.Running}}'* ]]; then
 			[ "${STUB_CONTAINER_RUNNING:-1}" = 1 ] && printf 'true\n' || printf 'false\n'
+		elif [[ "$*" == *'.State.Health'* ]]; then
+			printf '%s\n' "${STUB_CONTAINER_HEALTH:-healthy}"
 		elif [[ "$*" == *'{{.Id}}'* ]]; then
 			printf '%s\n' "${STUB_CONTAINER_ID:-owned-container-id}"
 		elif [[ "$*" == *'{{index .Config.Labels '* ]]; then
@@ -485,7 +493,7 @@ reset_fixture() {
 	rm -f -- "$state/control/backup-snapshot-owner" "$state/control"/*.validated
 	unset STUB_STACK_ACTIVE STUB_HEALTHY STUB_STATE_VALID STUB_ONLYOFFICE_PREPARE_FAIL
 	unset STUB_STOP_FAIL STUB_LOGICAL_FAIL STUB_VALIDATE_FAIL STUB_DESTROY_FAIL
-	unset STUB_COMPOSE_CREATE_FAIL STUB_COMPOSE_FAIL_SERVICE
+	unset STUB_COMPOSE_CREATE_FAIL STUB_COMPOSE_FAIL_SERVICE STUB_SYSTEMCTL_FAIL_UNIT STUB_CONTAINER_HEALTH
 	unset STUB_CURL_FAIL_MATCH STUB_RESTORE_PYTHON_FAIL_MODE
 	unset STUB_VALIDATOR_CLEANUP_FAIL
 	unset STUB_VALIDATOR_LIVE_CANDIDATE STUB_VALIDATOR_READY_AFTER
@@ -576,12 +584,12 @@ reset_fixture
 export STUB_STACK_ACTIVE=0
 expect_failure "$prepare"
 if grep -F -- 'documentserver-prepare4shutdown.sh' "$events"; then exit 1; fi
-if grep -F -- 'docker:kill' "$events"; then exit 1; fi
+if grep -F -- 'systemctl:stop' "$events"; then exit 1; fi
 
 reset_fixture
 export STUB_HEALTHY=0
 expect_failure "$prepare"
-if grep -F -- 'docker:kill' "$events"; then exit 1; fi
+if grep -F -- 'systemctl:stop' "$events"; then exit 1; fi
 
 # A pre-existing reserved snapshot is preserved and blocks preparation.
 reset_fixture
@@ -595,9 +603,9 @@ if grep -F -- 'zfs:destroy' "$events"; then exit 1; fi
 reset_fixture
 "$prepare"
 prepare_line="$(grep -n -F 'documentserver-prepare4shutdown.sh' "$events" | head -1 | cut -d: -f1)"
-first_stop_line="$(grep -n -F 'docker:kill --signal TERM' "$events" | head -1 | cut -d: -f1)"
+first_stop_line="$(grep -n -F 'systemctl:stop docker-seafile-' "$events" | head -1 | cut -d: -f1)"
 logical_line="$(grep -n -F 'logical-backup' "$events" | head -1 | cut -d: -f1)"
-database_stop_line="$(grep -n -F 'docker:kill --signal TERM seafile-mariadb' "$events" | cut -d: -f1)"
+database_stop_line="$(grep -n -F 'systemctl:stop docker-seafile-mariadb.service' "$events" | cut -d: -f1)"
 snapshot_line="$(grep -n -F 'zfs:snapshot' "$events" | cut -d: -f1)"
 test "$prepare_line" -lt "$first_stop_line"
 test "$logical_line" -lt "$database_stop_line"
@@ -629,13 +637,13 @@ test -s "$snapshot_state"
 test -f "$state/control/backup-snapshot-owner"
 
 # Any attempted OnlyOffice preparation truly cycles the originally running
-# container through the guarded Compose path, even when preparation fails
+# container through the guarded systemd path, even when preparation fails
 # before its normal stop.
 reset_fixture
 export STUB_ONLYOFFICE_PREPARE_FAIL=1
 expect_failure "$prepare"
-grep -F -- 'docker:kill --signal TERM seafile-onlyoffice' "$events" >/dev/null
-grep -E -- 'docker:compose .* up --detach --no-deps --no-recreate --wait .*onlyoffice' "$events" >/dev/null
+grep -F -- 'systemctl:stop docker-seafile-onlyoffice.service' "$events" >/dev/null
+grep -F -- 'systemctl:start docker-seafile-onlyoffice.service' "$events" >/dev/null
 if grep -F -- 'docker:start seafile-onlyoffice' "$events"; then exit 1; fi
 test ! -s "$snapshot_state"
 
@@ -644,18 +652,18 @@ test ! -s "$snapshot_state"
 reset_fixture
 export STUB_LOGICAL_FAIL=1
 expect_failure "$prepare"
-grep -E -- 'docker:compose .* up --detach --no-deps --no-recreate --wait .*redis' "$events" >/dev/null
-if grep -E -- 'docker:compose .* up --detach --no-deps --no-recreate --wait .*database' "$events"; then exit 1; fi
-grep -E -- 'docker:compose .* up --detach --no-deps --no-recreate --wait .*onlyoffice' "$events" >/dev/null
+grep -F -- 'systemctl:start docker-seafile-redis.service' "$events" >/dev/null
+if grep -F -- 'systemctl:start docker-seafile-mariadb.service' "$events"; then exit 1; fi
+grep -F -- 'systemctl:start docker-seafile-onlyoffice.service' "$events" >/dev/null
 if grep -F -- 'docker:start' "$events"; then exit 1; fi
 test ! -s "$snapshot_state"
 
-# A failed dependency-ordered Compose restart is propagated rather than hidden.
+# A failed dependency-ordered restart is propagated rather than hidden.
 reset_fixture
-export STUB_COMPOSE_FAIL_SERVICE=seafile
+export STUB_SYSTEMCTL_FAIL_UNIT=docker-seafile.service
 expect_failure "$prepare"
-grep -E -- 'docker:compose .* up --detach --no-deps --no-recreate --wait .*seafile' "$events" >/dev/null
-if grep -E -- 'docker:compose .* up --detach --no-deps .*seasearch' "$events"; then exit 1; fi
+grep -F -- 'systemctl:start docker-seafile.service' "$events" >/dev/null
+if grep -F -- 'systemctl:start docker-seafile-seasearch.service' "$events"; then exit 1; fi
 
 reset_fixture
 export STUB_VALIDATE_FAIL=1

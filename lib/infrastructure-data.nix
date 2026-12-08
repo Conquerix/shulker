@@ -55,13 +55,15 @@ let
       config = nixosConfigurations.${hostName}.config;
       modules = config.shulker.system.modules;
       profiles = config.shulker.system.profiles;
-      # Discover Seafile components from the actual Compose stack, including optional ones.
-      seafileComposeServices =
-        if modules.seafile.enable then modules.seafile.composeConfig.services else { };
+      # Discover Seafile components from declared OCI containers, including optional ones.
+      ociContainers = config.virtualisation.oci-containers.containers;
       seafileComponent =
-        composeKey: key: name: endpoint:
-        service key name "storage" (builtins.hasAttr composeKey seafileComposeServices) endpoint;
-      seafileComponentEnabled = composeKey: builtins.hasAttr composeKey seafileComposeServices;
+        containerName: key: name: endpoint:
+        service key name "storage" (
+          modules.seafile.enable && builtins.hasAttr containerName ociContainers
+        ) endpoint;
+      seafileComponentEnabled =
+        containerName: modules.seafile.enable && builtins.hasAttr containerName ociContainers;
       hostKind =
         if profiles.server.enable then
           "server"
@@ -130,12 +132,12 @@ let
         )
         (service "taskview-database" "TaskView PostgreSQL" "storage" modules.taskview.enable null)
         (seafileComponent "seafile" "seafile" "Seafile Pro" modules.seafile.publicUrl)
-        (seafileComponent "database" "seafile-mariadb" "Seafile MariaDB" null)
-        (seafileComponent "redis" "seafile-redis" "Seafile Redis" null)
-        (seafileComponent "seasearch" "seafile-seasearch" "SeaSearch" null)
-        (seafileComponent "notification" "seafile-notification" "Seafile Notification" null)
-        (seafileComponent "metadata" "seafile-metadata" "Seafile Metadata" null)
-        (seafileComponent "onlyoffice" "seafile-onlyoffice" "OnlyOffice"
+        (seafileComponent "seafile-mariadb" "seafile-mariadb" "Seafile MariaDB" null)
+        (seafileComponent "seafile-redis" "seafile-redis" "Seafile Redis" null)
+        (seafileComponent "seafile-seasearch" "seafile-seasearch" "SeaSearch" null)
+        (seafileComponent "seafile-notification" "seafile-notification" "Seafile Notification" null)
+        (seafileComponent "seafile-metadata" "seafile-metadata" "Seafile Metadata" null)
+        (seafileComponent "seafile-onlyoffice" "seafile-onlyoffice" "OnlyOffice"
           modules.seafile.onlyOfficePublicUrl
         )
       ];
@@ -162,40 +164,40 @@ let
           modules.taskview.enable && modules.taskview.backUpData
         ) "taskview" "backup" "validated PostgreSQL dumps")
         (dependency (
-          seafileComponentEnabled "seafile" && seafileComponentEnabled "database"
+          seafileComponentEnabled "seafile" && seafileComponentEnabled "seafile-mariadb"
         ) "seafile" "seafile-mariadb" "application metadata")
         (dependency (
-          seafileComponentEnabled "seafile" && seafileComponentEnabled "redis"
+          seafileComponentEnabled "seafile" && seafileComponentEnabled "seafile-redis"
         ) "seafile" "seafile-redis" "cache and coordination")
         (dependency (
-          seafileComponentEnabled "seafile" && seafileComponentEnabled "seasearch"
+          seafileComponentEnabled "seafile" && seafileComponentEnabled "seafile-seasearch"
         ) "seafile" "seafile-seasearch" "full-text search")
         (dependency (
-          seafileComponentEnabled "seafile" && seafileComponentEnabled "notification"
+          seafileComponentEnabled "seafile" && seafileComponentEnabled "seafile-notification"
         ) "seafile" "seafile-notification" "real-time notifications")
         (dependency (
-          seafileComponentEnabled "seafile" && seafileComponentEnabled "metadata"
+          seafileComponentEnabled "seafile" && seafileComponentEnabled "seafile-metadata"
         ) "seafile" "seafile-metadata" "extended metadata")
         (dependency (
-          seafileComponentEnabled "seafile" && seafileComponentEnabled "onlyoffice"
+          seafileComponentEnabled "seafile" && seafileComponentEnabled "seafile-onlyoffice"
         ) "seafile" "seafile-onlyoffice" "browser Office editing")
         (dependency (
           seafileComponentEnabled "seafile" && modules.backup.enable
         ) "seafile" "backup" "writer-quiesced backup")
         (dependency (
-          seafileComponentEnabled "notification" && seafileComponentEnabled "database"
+          seafileComponentEnabled "seafile-notification" && seafileComponentEnabled "seafile-mariadb"
         ) "seafile-notification" "seafile-mariadb" "notification database")
         (dependency (
-          seafileComponentEnabled "notification" && seafileComponentEnabled "seafile"
+          seafileComponentEnabled "seafile-notification" && seafileComponentEnabled "seafile"
         ) "seafile-notification" "seafile" "application events")
         (dependency (
-          seafileComponentEnabled "metadata" && seafileComponentEnabled "database"
+          seafileComponentEnabled "seafile-metadata" && seafileComponentEnabled "seafile-mariadb"
         ) "seafile-metadata" "seafile-mariadb" "file metadata")
         (dependency (
-          seafileComponentEnabled "metadata" && seafileComponentEnabled "redis"
+          seafileComponentEnabled "seafile-metadata" && seafileComponentEnabled "seafile-redis"
         ) "seafile-metadata" "seafile-redis" "cache and event queue")
         (dependency (
-          seafileComponentEnabled "metadata" && seafileComponentEnabled "seafile"
+          seafileComponentEnabled "seafile-metadata" && seafileComponentEnabled "seafile"
         ) "seafile-metadata" "seafile" "shared object and configuration state")
       ];
     };

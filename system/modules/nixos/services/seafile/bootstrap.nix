@@ -278,18 +278,18 @@ let
     exec 9>${maintenanceLock}
     flock 9
 
-    if ! systemctl is-active --quiet seafile-compose.service; then
-      echo "Seafile Compose service is not active" >&2
+    if ! systemctl is-active --quiet docker-seafile.service; then
+      echo "Seafile container service is not active" >&2
       exit 69
     fi
 
     validate_seafile_container() {
       container_name="$(docker inspect --format '{{.Name}}' seafile)"
-      project_name="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' seafile)"
-      service_name="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' seafile)"
+      stack_name="$(docker inspect --format '{{index .Config.Labels "shulker.seafile.stack"}}' seafile)"
+      service_name="$(docker inspect --format '{{index .Config.Labels "shulker.seafile.service"}}' seafile)"
       running="$(docker inspect --format '{{.State.Running}}' seafile)"
       if [ "$container_name" != /seafile ] \
-        || [ "$project_name" != seafile ] \
+        || [ "$stack_name" != seafile ] \
         || [ "$service_name" != seafile ] \
         || [ "$running" != true ]; then
         echo "Refusing to use an unexpected Seafile container" >&2

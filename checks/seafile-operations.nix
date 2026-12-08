@@ -118,9 +118,11 @@ in
     assert pkgs.lib.all (name: builtins.hasAttr name wardenConfig.systemd.timers) maintenanceTimerNames;
     assert seafileHealthService.serviceConfig.Type == "oneshot";
     assert seafileHealthService.unitConfig.RequiresMountsFor == seafile.stateDir;
-    assert builtins.elem "seafile-compose.service" seafileHealthService.after;
+    assert builtins.elem "seafile.target" seafileHealthService.after;
+    assert builtins.elem "docker-seafile.service" seafileHealthService.after;
     assert seafileExtendedHealthService.unitConfig.RequiresMountsFor == seafile.stateDir;
-    assert builtins.elem "seafile-compose.service" seafileExtendedHealthService.after;
+    assert builtins.elem "seafile.target" seafileExtendedHealthService.after;
+    assert builtins.elem "docker-seafile.service" seafileExtendedHealthService.after;
     assert wardenConfig.systemd.timers.seafile-health-check.timerConfig.OnUnitActiveSec == "15m";
     assert wardenConfig.systemd.timers.seafile-health-check.timerConfig.Persistent;
     assert wardenConfig.systemd.timers.seafile-extended-health.timerConfig.OnCalendar == "daily";
