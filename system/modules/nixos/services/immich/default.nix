@@ -169,7 +169,7 @@ let
         status=$?
         trap - EXIT
         if [ "$stack_stopped" -eq 1 ]; then
-          systemctl start "$target" || true
+          systemctl start "$target" ${lib.escapeShellArgs containerServices} || true
         fi
         if [ "$snapshot_created" -eq 1 ] && [ "$status" -ne 0 ]; then
           zfs destroy "$snapshot" || true
@@ -179,7 +179,7 @@ let
       trap recover EXIT
       trap 'exit 1' INT TERM
 
-      systemctl stop "$target"
+      systemctl stop "$target" ${lib.escapeShellArgs containerServices}
       stack_stopped=1
 
       for unit in ${lib.escapeShellArgs containerServices}; do
@@ -197,7 +197,7 @@ let
         exit 75
       fi
 
-      systemctl start "$target"
+      systemctl start "$target" ${lib.escapeShellArgs containerServices}
       systemctl is-active --quiet "$server_unit"
       stack_stopped=0
 
