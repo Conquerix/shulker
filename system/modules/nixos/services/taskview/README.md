@@ -106,19 +106,21 @@ Follow the repository's checked rebuild sequence: validate, build Warden,
 review dry-activate, then approved test and switch. No reboot is needed.
 Mount-source and property validation precede directory creation and backups.
 PostgreSQL owns its initialized `postgres` directory; `backups` is root-only.
-Container logs rotate at three 10 MiB files per component. Process crashes get
-five retry attempts; Docker daemon restarts must pass the systemd mount gate.
+Container logs use `journald` and process crashes restart on failure up to a
+burst limit of five; Docker daemon restarts must pass the systemd mount gate.
 
-`taskview-compose.service` waits for state, rendered secrets and pinned images.
-Under the maintenance lock it stops API/MCP writers, starts a healthy database,
-takes a fresh logical dump, runs migrations, and starts the application only
-if migration succeeds. On failure, inspect the unit and fix the cause; do not
-start API or MCP manually around the migration gate. Use the systemd lifecycle
-for normal starts/stops. `taskview-compose` is the low-level operator wrapper.
+`taskview.target` groups the persistent `docker-taskview-*.service` units,
+waiting for `taskview-state.service`, `taskview-config.service`, and
+`docker-network-taskview.service`. Under the maintenance lock,
+`taskview-migration.service` waits for `taskview-database` to become healthy,
+takes a fresh logical dump, and runs migrations; API, Centrifugo, web, and MCP
+start only if migration succeeds. On failure, inspect `taskview-migration.service`
+and fix the cause; do not start API or MCP manually around the migration gate.
+Use the systemd lifecycle for normal starts/stops.
 
 ```sh
-sudo systemctl status taskview-compose.service --no-pager
-sudo journalctl -u taskview-compose.service --since today
+sudo systemctl status taskview.target taskview-migration.service docker-taskview-api.service --no-pager
+sudo journalctl -u taskview-migration.service -u docker-taskview-api.service --since today
 sudo taskview-health-check
 sudo taskview-backup-prepare
 ```

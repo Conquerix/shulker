@@ -251,16 +251,7 @@ let
     ports = composeService.ports or [ ];
   }) modules.seafile.composeConfig.services;
   enabledSeafileComposeContainers = optionals modules.seafile.enable seafileComposeContainers;
-  taskviewComposeContainers = mapAttrsToList (_: component: {
-    name = component.container_name;
-    image = component.image;
-    ports = component.ports or [ ];
-  }) modules.taskview.composeConfig.services;
-  enabledTaskviewComposeContainers = optionals modules.taskview.enable taskviewComposeContainers;
-  enabledComposeContainers =
-    enabledPaperlessComposeContainers
-    ++ enabledSeafileComposeContainers
-    ++ enabledTaskviewComposeContainers;
+  enabledComposeContainers = enabledPaperlessComposeContainers ++ enabledSeafileComposeContainers;
   containerRows =
     mapAttrsToList (name: container: [
       name

@@ -48,23 +48,39 @@ in
       }
       ''
         python3 ${../tests/taskview-config.py} ${../system/modules/nixos/services/taskview/render-config.py}
-        bash ${../tests/taskview-runtime.sh} ${../system/modules/nixos/services/taskview/lifecycle.sh}
+        bash ${../tests/taskview-runtime.sh} ${../system/modules/nixos/services/taskview/migrate.sh}
         bash ${../tests/taskview-backup.sh} ${../system/modules/nixos/services/taskview/backup.sh}
         touch "$out"
       '';
   taskview-stack-contract =
-    assert builtins.length (builtins.attrNames cfg.composeConfig.services) == 6;
-    assert cfg.composeConfig.services.api.ports == [ "127.0.0.1:23243:1401/tcp" ];
-    assert cfg.composeConfig.services.centrifugo.ports == [ "127.0.0.1:23245:8000/tcp" ];
-    assert !(cfg.composeConfig.services.database ? ports);
-    assert cfg.composeConfig.networks.private.internal;
-    assert cfg.composeConfig.services.database.restart == "on-failure:5";
-    assert cfg.composeConfig.services.database.networks == [ "private" ];
-    assert cfg.composeConfig.services.api.environment.ALLOW_PUBLIC_REGISTRATION == "false";
-    assert cfg.composeConfig.services.api.environment.CENTRIFUGO_API_URL == "http://centrifugo:9000";
+    let
+      containers = wardenConfig.virtualisation.oci-containers.containers;
+      networkScript = wardenConfig.systemd.services.docker-network-taskview.script;
+      migrationUnit = wardenConfig.systemd.services.taskview-migration;
+      apiService = wardenConfig.systemd.services."docker-taskview-api";
+    in
+    assert builtins.hasAttr "taskview" wardenConfig.systemd.targets;
+    assert builtins.all (name: builtins.hasAttr name containers) [
+      "taskview-database"
+      "taskview-centrifugo"
+      "taskview-api"
+      "taskview-web"
+      "taskview-mcp"
+    ];
+    assert pkgs.lib.hasInfix "@sha256:" cfg.images.migration;
+    assert containers."taskview-api".ports == [ "127.0.0.1:23243:1401/tcp" ];
+    assert containers."taskview-web".ports == [ "127.0.0.1:23242:80/tcp" ];
+    assert containers."taskview-mcp".ports == [ "127.0.0.1:23244:3100/tcp" ];
+    assert containers."taskview-centrifugo".ports == [ "127.0.0.1:23245:8000/tcp" ];
+    assert containers."taskview-database".ports == [ ];
+    assert pkgs.lib.hasInfix "--internal taskview_private" networkScript;
+    assert pkgs.lib.elem "taskview-migration.service" apiService.requires;
+    assert pkgs.lib.elem "docker-taskview-database.service" migrationUnit.requires;
+    assert containers."taskview-api".environment.ALLOW_PUBLIC_REGISTRATION == "false";
+    assert containers."taskview-api".environment.CENTRIFUGO_API_URL == "http://centrifugo:9000";
     assert cfg.centrifugoConfig.http_server.internal_port == "9000";
     assert (builtins.head cfg.centrifugoConfig.channel.namespaces).allow_user_limited_channels;
-    assert !(cfg.composeConfig.services.mcp ? env_file);
+    assert (containers."taskview-mcp".environmentFiles or [ ]) == [ ];
     assert builtins.elem "${cfg.stateDir}/backups" wardenConfig.shulker.system.modules.backup.dirs;
     pkgs.runCommand "taskview-stack-contract" { } ''touch "$out"'';
 

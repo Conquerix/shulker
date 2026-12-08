@@ -93,6 +93,9 @@ in
       description = "Render TaskView runtime secrets";
       requires = [ "opnix-secrets.service" ];
       after = [ "opnix-secrets.service" ];
+      partOf = [ "taskview.target" ];
+      wantedBy = [ "taskview.target" ];
+      unitConfig.ConditionFileNotEmpty = config.services.onepassword-secrets.secrets.taskviewEnv.path;
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;

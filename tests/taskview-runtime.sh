@@ -2,20 +2,31 @@
 set -euo pipefail
 script="$1"
 [ -f "$script" ] || {
-	echo 'TaskView runtime lifecycle is not implemented'
+	echo 'TaskView runtime migration script is missing'
 	exit 1
 }
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/state/postgres"
 export EVENTS="$fixture/events"
-cat >"$fixture/bin/compose" <<'STUB'
+
+cat >"$fixture/bin/docker" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$EVENTS"
-case "$*" in
-  *'up '*database*) [ "$MODE" != database ] ;;
-  *'run '*migration*) [ "$MODE" != migration ] ;;
-  *'up '*centrifugo*) if [ "$MODE" = signal ]; then kill -TERM "$PPID"; fi ;;
+printf 'docker %s\n' "$*" >> "$EVENTS"
+case "$1" in
+  inspect)
+    if [ "$MODE" = database ]; then
+      echo unhealthy
+    else
+      echo healthy
+    fi
+    ;;
+  rm)
+    exit 0
+    ;;
+  run)
+    [ "$MODE" != migration ]
+    ;;
 esac
 STUB
 cat >"$fixture/bin/validate" <<'STUB'
@@ -28,41 +39,38 @@ cat >"$fixture/bin/backup" <<'STUB'
 echo backup >> "$EVENTS"
 [ "$MODE" != backup ]
 STUB
-cat >"$fixture/bin/health" <<'STUB'
-#!/usr/bin/env bash
-echo health >> "$EVENTS"
-STUB
 for stub in "$fixture/bin/"*; do
 	sed "1s|.*|#!$(command -v bash)|" "$stub" >"$stub.fixed"
 	mv "$stub.fixed" "$stub"
 done
 chmod +x "$fixture/bin/"*
+
+export TASKVIEW_DB_WAIT_ATTEMPTS=2
+export TASKVIEW_DB_WAIT_SLEEP=0
 export PATH="$fixture/bin:$PATH"
-for mode in state database migration backup signal success; do
+
+for mode in state database backup migration success; do
 	export MODE="$mode"
 	: >"$EVENTS"
 	touch "$fixture/state/postgres/PG_VERSION"
-	if bash "$script" start "$fixture/state" "$fixture/lock" compose validate backup health; then
+	if bash "$script" "$fixture/state" "$fixture/lock" validate backup "$fixture/bin/docker" "migration:test@sha256:0"; then
 		[ "$mode" = success ] || {
 			echo "unexpected success: $mode"
 			exit 1
 		}
 		python3 - "$EVENTS" <<'PY'
 import sys
-s=open(sys.argv[1]).read()
-assert s.index('stop api mcp') < s.index('backup') < s.index('run --rm --no-deps migration') < s.index('up --detach --force-recreate --no-deps --wait --wait-timeout 180 centrifugo api web mcp') < s.index('health')
+s = open(sys.argv[1]).read()
+assert s.index('validate') < s.index('docker inspect') < s.index('backup') < s.index('docker run --rm --name taskview-migration')
 PY
 	else
 		[ "$mode" != success ] || exit 1
-		if [ "$mode" = signal ]; then
-			[ "$(tail -1 "$EVENTS")" = 'stop api mcp' ] || {
-				echo 'Signal left writers running'
-				exit 1
-			}
-		else
-			if grep -q 'up .*centrifugo api web mcp' "$EVENTS"; then exit 1; fi
+		if [ "$mode" != migration ] && grep -q 'docker run ' "$EVENTS"; then
+			exit 1
 		fi
-		if [ "$mode" = database ] && grep -q 'run .*migration' "$EVENTS"; then exit 1; fi
+		if [ "$mode" = database ] && grep -q '^backup$' "$EVENTS"; then
+			exit 1
+		fi
 	fi
 done
-echo 'TaskView lifecycle: failed state/database/backup/migration prevent application startup'
+echo 'TaskView migration gate: failed state/database/backup/migration block downstream startup'

@@ -193,6 +193,8 @@ in
     };
     systemd.services.taskview-state = {
       description = "Validate and prepare TaskView state";
+      partOf = [ "taskview.target" ];
+      wantedBy = [ "taskview.target" ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       path = [ pkgs.coreutils ];
       script = ''
@@ -208,7 +210,9 @@ in
       reference = "op://Shulker/${config.networking.hostName}/TaskView/Environment";
       services = [
         "taskview-config"
-        "taskview-compose"
+        "docker-taskview-database"
+        "docker-taskview-api"
+        "docker-taskview-centrifugo"
       ];
       owner = "root";
       group = "root";
