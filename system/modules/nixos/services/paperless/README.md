@@ -240,18 +240,21 @@ recoverable in trash for 90 days.
 
 ## Health and acceptance
 
-Image pulling is serialized in a separate unit with a bounded two-hour window;
-the webserver health check has a 30-minute startup grace period and Compose
-waits at most 35 minutes. Verify the local stack before changing Pangolin:
+All five digest-pinned containers run via `virtualisation.oci-containers` under
+`paperless.target`, ordered after `paperless-state.service`,
+`paperless-config.service`, and `docker-network-paperless.service`. The webserver
+health check retains a 30-minute startup grace period. Verify the local stack
+before changing Pangolin:
 
 ```sh
 sudo systemctl status \
+  paperless.target \
   paperless-state.service \
-  paperless-image-pull.service \
-  paperless-compose.service --no-pager
+  paperless-config.service \
+  docker-paperless_webserver.service --no-pager
 sudo systemctl start paperless-health-check.service
 sudo systemctl start paperless-schema-check.service
-docker ps --filter label=com.docker.compose.project=paperless \
+docker ps --filter 'name=^paperless_' \
   --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 sudo ss -ltnp | rg ':23238'
 curl --fail http://127.0.0.1:23238/
@@ -291,22 +294,18 @@ administrator it disables.
 `paperless-logical-backup.timer` creates a validated PostgreSQL custom-format
 dump every day and retains the newest 14 in
 `/storage/flash/paperless/dumps`. Borgmatic acquires the Paperless maintenance
-lock, verifies the five existing containers, and stops the application writer
+lock, verifies the five active containers, and stops `docker-paperless_webserver.service`
 before creating a fresh logical dump, with a 15-minute deadline and 30-second
-termination grace. It then stops the remaining containers
-long enough to create `flash_pool/flash/storage/paperless@borgmatic`, resumes
-the same containers in dependency order, and health-checks the application
-before archiving `/storage/flash/paperless/.zfs/snapshot/borgmatic`. Retaining
-the containers preserves their writable layers and avoids repeating the slow
-user-ID remapping on every backup. An intentional Compose unit stop or a
-configuration change still removes the containers normally.
+termination grace. It then stops the remaining dependency units and
+`paperless.target` long enough to create `flash_pool/flash/storage/paperless@borgmatic`,
+starts `paperless.target` and all five units in dependency order, and
+health-checks the application before archiving
+`/storage/flash/paperless/.zfs/snapshot/borgmatic`.
 
 Finish and failure hooks destroy only the reserved snapshot. A preparation
-failure attempts to resume the containers it stopped and removes its snapshot.
-Recovery refuses to start containers if the Compose unit was intentionally
-stopped or restarted, or any pinned container was replaced. An incomplete
-recovery fails the backup and requires checking the Compose unit and container
-health before retrying.
+failure attempts to restart the units it stopped (provided dependency checks
+still pass) and removes its snapshot. An incomplete recovery fails the backup
+and requires checking `paperless.target` and container health before retrying.
 
 The dump directory and its files are intentionally root-only (`0700` and
 `0600` respectively); inspect or copy logical dumps with `sudo`.

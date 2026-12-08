@@ -237,7 +237,7 @@ in
           cfg.gotenbergImage
           cfg.tikaImage
         ];
-        message = "Every Paperless Compose image must be pinned by digest.";
+        message = "Every Paperless container image must be pinned by digest.";
       }
     ];
 
@@ -263,6 +263,8 @@ in
     # Prepare application and database bind mounts with their respective container identities.
     systemd.services.paperless-state = {
       description = "Validate and prepare persistent Paperless state";
+      partOf = [ "paperless.target" ];
+      wantedBy = [ "paperless.target" ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       path = [ pkgs.coreutils ];
       script = ''
@@ -289,8 +291,9 @@ in
     services.onepassword-secrets.secrets.paperlessEnv = {
       reference = "op://Shulker/${config.networking.hostName}/Paperless/Environment";
       services = [
-        "paperless-image-pull"
-        "paperless-compose"
+        "paperless-config"
+        "docker-paperless_postgres"
+        "docker-paperless_webserver"
       ];
       owner = "root";
       group = "root";

@@ -262,7 +262,7 @@ let
       jq --compact-output --exit-status ${lib.escapeShellArg fastmailRoutesFilter} "$1"
     '';
   };
-  # Serialize operator commands with backups and reject containers outside the expected Compose project.
+  # Serialize operator commands with backups and confirm the target webserver container.
   commonShell = ''
     if [ "$(id -u)" -ne 0 ]; then
       echo "This Paperless administration command must run as root" >&2
@@ -272,14 +272,13 @@ let
     exec 9>${maintenanceLock}
     flock 9
 
-    if ! systemctl is-active --quiet paperless-compose.service; then
-      echo "Paperless Compose service is not active" >&2
+    if ! systemctl is-active --quiet docker-paperless_webserver.service; then
+      echo "Paperless webserver service is not active" >&2
       exit 69
     fi
 
     container_name="$(docker inspect --format '{{.Name}}' paperless_webserver)"
-    project_name="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' paperless_webserver)"
-    if [ "$container_name" != /paperless_webserver ] || [ "$project_name" != paperless ]; then
+    if [ "$container_name" != /paperless_webserver ]; then
       echo "Refusing to use an unexpected Paperless container" >&2
       exit 69
     fi

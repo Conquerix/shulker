@@ -12,12 +12,21 @@ let
   borgmaticService = services.borgmatic;
   paperless = wardenConfig.shulker.system.modules.paperless;
   paperlessFastmailRoutesFilter = paperless.fastmailRoutesFilter;
-  paperlessComposeService = services."paperless-compose";
+  paperlessConfigService = services."paperless-config";
+  paperlessNetworkService = services."docker-network-paperless";
   paperlessHealthService = services."paperless-health-check";
   paperlessLogicalBackupService = services."paperless-logical-backup";
-  paperlessPullService = services."paperless-image-pull";
   paperlessSchemaService = services."paperless-schema-check";
   paperlessStateService = services."paperless-state";
+  paperlessWebserverService = services."docker-paperless_webserver";
+  paperlessContainers = wardenConfig.virtualisation.oci-containers.containers;
+  paperlessContainerNames = [
+    "paperless_broker"
+    "paperless_postgres"
+    "paperless_gotenberg"
+    "paperless_tika"
+    "paperless_webserver"
+  ];
   systemPackageNames = map pkgs.lib.getName wardenConfig.environment.systemPackages;
   wardenServerDocs = self.packages.${system}."server-docs-warden";
   infrastructureData = self.packages.${system}.infrastructure-data;
@@ -46,54 +55,35 @@ in
     '';
 
   paperless-stack-contract =
-    assert paperlessPullService.serviceConfig.Type == "oneshot";
-    assert paperlessPullService.serviceConfig.RemainAfterExit;
-    assert paperlessPullService.serviceConfig.TimeoutStartSec == 7200;
-    assert builtins.elem "COMPOSE_PARALLEL_LIMIT=1" (
-      paperlessPullService.serviceConfig.Environment or [ ]
-    );
+    let
+      webserver = paperlessContainers."paperless_webserver";
+    in
+    assert builtins.hasAttr "paperless" wardenConfig.systemd.targets;
+    assert builtins.hasAttr "paperless-config" services;
+    assert builtins.hasAttr "docker-network-paperless" services;
+    assert builtins.all (name: builtins.hasAttr name paperlessContainers) paperlessContainerNames;
+    assert builtins.all (
+      name: pkgs.lib.hasInfix "@sha256:" paperlessContainers.${name}.image
+    ) paperlessContainerNames;
     assert
-      paperlessPullService.unitConfig.ConditionFileNotEmpty
-      == paperlessComposeService.unitConfig.ConditionFileNotEmpty;
-    assert
-      builtins.match ".*--project-name paperless.* pull" paperlessPullService.serviceConfig.ExecStart
-      != null;
-    assert builtins.elem "paperless-image-pull.service" paperlessComposeService.requires;
-    assert builtins.elem "paperless-image-pull.service" paperlessComposeService.after;
-    assert paperlessComposeService.serviceConfig.TimeoutStartSec == 2160;
-    assert
-      builtins.match ".*--wait-timeout 2100" paperlessComposeService.serviceConfig.ExecStart != null;
+      paperlessConfigService.unitConfig.ConditionFileNotEmpty
+      == wardenConfig.services.onepassword-secrets.secrets.paperlessEnv.path;
+    assert builtins.elem "paperless-config.service" paperlessWebserverService.requires;
+    assert builtins.elem "docker-network-paperless.service" paperlessWebserverService.requires;
+    assert builtins.elem "paperless-config.service" paperlessWebserverService.after;
+    assert builtins.elem "docker-network-paperless.service" paperlessWebserverService.after;
+    assert pkgs.lib.hasInfix "network create --driver=bridge paperless" paperlessNetworkService.script;
     assert builtins.hasAttr "paperless-health-check" services;
     assert builtins.hasAttr "paperless-schema-check" services;
     assert paperlessHealthService.serviceConfig.Type == "oneshot";
     assert paperlessSchemaService.serviceConfig.Type == "oneshot";
     assert builtins.elem paperless.validateStatePackage paperless.healthCheckRuntimeInputs;
-    assert pkgs.lib.all (image: pkgs.lib.hasInfix "@sha256:" image) [
-      paperless.paperlessImage
-      paperless.valkeyImage
-      paperless.databaseImage
-      paperless.gotenbergImage
-      paperless.tikaImage
-    ];
-    assert paperless.composeConfig.name == "paperless";
-    assert
-      builtins.attrNames paperless.composeConfig.services == [
-        "broker"
-        "database"
-        "gotenberg"
-        "tika"
-        "webserver"
-      ];
-    assert paperless.composeConfig.services.webserver.ports == [ "127.0.0.1:23238:8000/tcp" ];
-    assert (paperless.composeConfig.services.webserver.healthcheck.start_period or null) == "30m";
-    assert
-      paperless.composeConfig.services.webserver.environment.PAPERLESS_DISABLE_REGULAR_LOGIN == "true";
-    assert
-      paperless.composeConfig.services.webserver.environment.PAPERLESS_OCR_LANGUAGE
-      == paperless.ocrLanguage;
-    assert
-      !(builtins.hasAttr "PAPERLESS_SEARCH_LANGUAGE" paperless.composeConfig.services.webserver.environment);
-    assert paperless.composeConfig.services.webserver.environment.PAPERLESS_EMPTY_TRASH_DELAY == "90";
+    assert webserver.ports == [ "127.0.0.1:23238:8000/tcp" ];
+    assert builtins.elem "--health-start-period=30m" webserver.extraOptions;
+    assert webserver.environment.PAPERLESS_DISABLE_REGULAR_LOGIN == "true";
+    assert webserver.environment.PAPERLESS_OCR_LANGUAGE == paperless.ocrLanguage;
+    assert !(builtins.hasAttr "PAPERLESS_SEARCH_LANGUAGE" webserver.environment);
+    assert webserver.environment.PAPERLESS_EMPTY_TRASH_DELAY == "90";
     pkgs.runCommand "paperless-stack-contract" { } ''
       touch "$out"
     '';

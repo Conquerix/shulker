@@ -217,41 +217,13 @@ let
     ++ (map formatPortRange config.networking.firewall.allowedUDPPortRanges);
 
   # Compose-managed containers are absent from the NixOS OCI inventory; include them explicitly.
-  paperlessComposeContainers = [
-    {
-      name = "paperless_webserver";
-      image = modules.paperless.paperlessImage;
-      ports = [ "${modules.paperless.bindAddress}:${toString modules.paperless.port}:8000/tcp" ];
-    }
-    {
-      name = "paperless_postgres";
-      image = modules.paperless.databaseImage;
-      ports = [ ];
-    }
-    {
-      name = "paperless_broker";
-      image = modules.paperless.valkeyImage;
-      ports = [ ];
-    }
-    {
-      name = "paperless_gotenberg";
-      image = modules.paperless.gotenbergImage;
-      ports = [ ];
-    }
-    {
-      name = "paperless_tika";
-      image = modules.paperless.tikaImage;
-      ports = [ ];
-    }
-  ];
-  enabledPaperlessComposeContainers = optionals modules.paperless.enable paperlessComposeContainers;
   seafileComposeContainers = mapAttrsToList (_: composeService: {
     name = composeService.container_name;
     image = composeService.image;
     ports = composeService.ports or [ ];
   }) modules.seafile.composeConfig.services;
   enabledSeafileComposeContainers = optionals modules.seafile.enable seafileComposeContainers;
-  enabledComposeContainers = enabledPaperlessComposeContainers ++ enabledSeafileComposeContainers;
+  enabledComposeContainers = enabledSeafileComposeContainers;
   containerRows =
     mapAttrsToList (name: container: [
       name
@@ -715,7 +687,7 @@ let
           Inspect Paperless and run its declarative checks:
 
           ```sh
-          sudo systemctl status paperless-compose.service --no-pager
+          sudo systemctl status paperless.target docker-paperless_webserver.service --no-pager
           sudo systemctl start paperless-health-check.service
           sudo systemctl start paperless-schema-check.service
           sudo paperless-list-users

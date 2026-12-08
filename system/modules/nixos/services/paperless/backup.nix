@@ -8,7 +8,19 @@
 
 let
   cfg = config.shulker.system.modules.paperless;
-  composeServiceName = "paperless-compose";
+  stackTarget = "paperless.target";
+  webserverUnit = "docker-paperless_webserver.service";
+  postgresUnit = "docker-paperless_postgres.service";
+  brokerUnit = "docker-paperless_broker.service";
+  gotenbergUnit = "docker-paperless_gotenberg.service";
+  tikaUnit = "docker-paperless_tika.service";
+  dependencyUnits = [
+    tikaUnit
+    gotenbergUnit
+    brokerUnit
+    postgresUnit
+  ];
+  allUnits = [ webserverUnit ] ++ dependencyUnits;
   snapshot = "${cfg.dataset}@${cfg.backupSnapshotName}";
   snapshotPath = "${cfg.stateDir}/.zfs/snapshot/${cfg.backupSnapshotName}";
   maintenanceLock = "/run/lock/paperless-maintenance.lock";
@@ -21,8 +33,8 @@ let
       flock 9
     fi
 
-    if ! systemctl is-active --quiet ${composeServiceName}.service; then
-      echo "Paperless must be active before creating a logical database dump" >&2
+    if ! systemctl is-active --quiet ${lib.escapeShellArg postgresUnit}; then
+      echo "Paperless PostgreSQL service must be active before creating a logical database dump" >&2
       exit 69
     fi
     if [ "$(docker inspect --format '{{.State.Running}}' paperless_postgres)" != true ]; then
@@ -82,7 +94,12 @@ let
     readonly dataset=${lib.escapeShellArg cfg.dataset}
     readonly snapshot_name=${lib.escapeShellArg cfg.backupSnapshotName}
     readonly snapshot=${lib.escapeShellArg snapshot}
-    readonly service=${lib.escapeShellArg "${composeServiceName}.service"}
+    readonly target=${lib.escapeShellArg stackTarget}
+    readonly webserver_unit=${lib.escapeShellArg webserverUnit}
+    readonly postgres_unit=${lib.escapeShellArg postgresUnit}
+    readonly broker_unit=${lib.escapeShellArg brokerUnit}
+    readonly gotenberg_unit=${lib.escapeShellArg gotenbergUnit}
+    readonly tika_unit=${lib.escapeShellArg tikaUnit}
 
     if [ "$snapshot_name" != borgmatic ] || [ "$snapshot" != "$dataset@$snapshot_name" ]; then
       echo "Refusing unexpected Paperless snapshot target" >&2
@@ -96,108 +113,60 @@ let
       zfs destroy "$snapshot"
     fi
 
-    if ! timeout 10 systemctl is-active --quiet "$service"; then
-      echo "Paperless must be active before taking its backup snapshot" >&2
-      exit 69
+    fail_backup() { echo "Paperless backup failed: $1" >&2; exit 69; }
+
+    if ! timeout 10 systemctl is-active --quiet "$webserver_unit"; then
+      fail_backup "Paperless webserver must be active before taking its backup snapshot"
     fi
 
     PAPERLESS_MAINTENANCE_LOCK_HELD=1 \
       ${config.systemd.services.paperless-health-check.serviceConfig.ExecStart}
 
-    # Keep the remapped writable layers during backups. The normal Compose
-    # unit still uses down for intentional shutdown and configuration changes.
-    components=(webserver database broker tika gotenberg)
-    declare -A names=(
-      [webserver]=paperless_webserver [database]=paperless_postgres
-      [broker]=paperless_broker [tika]=paperless_tika [gotenberg]=paperless_gotenberg
-    )
-    declare -A ids stop_attempted
-    invocation="$(timeout 10 systemctl show --property=InvocationID --value "$service")"
-    [[ "$invocation" =~ ^[a-f0-9]{32}$ ]] || exit 69
-    fail_backup() { echo "Paperless backup failed: $1" >&2; exit 69; }
-    active_invocation() {
-      timeout 10 systemctl is-active --quiet "$service" \
-        && [ "$(timeout 10 systemctl show --property=InvocationID --value "$service")" = "$invocation" ]
-    }
-    # Pin both the systemd invocation and container IDs so recovery cannot restart a replacement stack.
-    owned_containers() {
-      local component identity
-      active_invocation || return 1
-      for component in "''${components[@]}"; do
-        identity="$(timeout 10 docker inspect --format \
-          '{{.Id}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' \
-          "''${names[$component]}")" || return 1
-        [ "$identity" = "''${ids[$component]} paperless $component" ] || return 1
-      done
-    }
-    for component in "''${components[@]}"; do
-      ids[$component]="$(timeout 10 docker inspect --format '{{.Id}}' "''${names[$component]}")"
-      [[ "''${ids[$component]}" =~ ^[a-f0-9]{64}$ ]] || fail_backup "invalid container identity"
-      [ "$(timeout 10 docker inspect --format '{{.State.Running}}' "''${ids[$component]}")" = true ] \
-        || fail_backup "container is not running"
-    done
-    owned_containers || fail_backup "stack identity changed"
-    project_ids="$(timeout 10 docker ps --all --no-trunc --filter label=com.docker.compose.project=paperless --format '{{.ID}}')"
-    [ "$(printf '%s\n' "$project_ids" | sort)" = "$(printf '%s\n' "''${ids[@]}" | sort)" ] \
-      || fail_backup "unexpected Compose container inventory"
-
-    wait_ready() {
-      local component="$1" attempt health
+    wait_container_healthy() {
+      local container="$1" attempt running health
       for ((attempt = 0; attempt < 60; attempt++)); do
-        owned_containers || return 1
-        [ "$(timeout 10 docker inspect --format '{{.State.Running}}' "''${ids[$component]}")" = true ] \
-          || return 1
-        case "$component" in
-          database|broker|webserver)
-            health="$(timeout 10 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' \
-              "''${ids[$component]}")" || return 1
-            case "$health" in healthy) return 0 ;; starting) ;; *) return 1 ;; esac
-            ;;
-          *) return 0 ;;
-        esac
+        if running="$(timeout 10 docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" && [ "$running" = true ]; then
+          health="$(timeout 10 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null)" || return 1
+          case "$health" in
+            healthy) return 0 ;;
+            starting) ;;
+            *) return 1 ;;
+          esac
+        fi
         sleep 5
       done
       return 1
     }
-    resume_containers() {
-      local component running
-      owned_containers || return 1
-      for component in database broker tika gotenberg webserver; do
-        if [ "''${stop_attempted[$component]:-0}" = 1 ]; then
-          owned_containers || return 1
-          running="$(timeout 10 docker inspect --format '{{.State.Running}}' "''${ids[$component]}")" || return 1
-          case "$running" in
-            false) timeout 150 docker start "''${ids[$component]}" >/dev/null || return 1 ;;
-            true) ;;
-            *) return 1 ;;
-          esac
-        fi
-        # Untouched dependencies can fail during a partial stop too. Never
-        # restart the writer unless all dependencies are still ready.
-        wait_ready "$component" || return 1
-      done
-    }
-    stop_container() {
-      local component="$1" stopped_state
-      owned_containers || fail_backup "stack changed before stop"
-      # Docker may stop the container even if its CLI returns an error.
-      stop_attempted[$component]=1
-      timeout 150 docker stop --time 120 "''${ids[$component]}" >/dev/null \
-        || fail_backup "container stop failed"
-      stopped_state="$(timeout 10 docker inspect --format '{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}}' \
-        "''${ids[$component]}")"
-      [[ "$stopped_state" =~ ^false[[:space:]]([0-9]+)[[:space:]]false$ ]] \
-        && [ "''${BASH_REMATCH[1]}" -ne 137 ] || fail_backup "container did not stop cleanly"
+
+    resume_stack() {
+      if [ "$stopped_deps" -eq 1 ]; then
+        timeout 180 systemctl start "$target" "$postgres_unit" "$broker_unit" "$gotenberg_unit" "$tika_unit" "$webserver_unit" || return 1
+        wait_container_healthy paperless_postgres || return 1
+        wait_container_healthy paperless_broker || return 1
+        wait_container_healthy paperless_webserver || return 1
+      elif [ "$stopped_webserver" -eq 1 ]; then
+        timeout 10 systemctl is-active --quiet "$postgres_unit" || return 1
+        timeout 10 systemctl is-active --quiet "$broker_unit" || return 1
+        timeout 10 systemctl is-active --quiet "$gotenberg_unit" || return 1
+        timeout 10 systemctl is-active --quiet "$tika_unit" || return 1
+        wait_container_healthy paperless_postgres || return 1
+        wait_container_healthy paperless_broker || return 1
+        timeout 150 systemctl start "$webserver_unit" || return 1
+        wait_container_healthy paperless_webserver || return 1
+      fi
     }
 
-    # The exit trap resumes only the containers this run stopped and discards a failed snapshot.
+    stopped_webserver=0
+    stopped_deps=0
     snapshot_created=0
     recover() {
       status=$?
       trap - EXIT HUP INT TERM
-      if ! resume_containers; then
-        echo "Paperless backup recovery incomplete: stack changed or containers did not become healthy" >&2
-        status=69
+      if [ "$status" -ne 0 ] && { [ "$stopped_deps" -eq 1 ] || [ "$stopped_webserver" -eq 1 ]; }; then
+        if ! resume_stack; then
+          echo "Paperless backup recovery incomplete: services did not become healthy" >&2
+          status=69
+        fi
       fi
       if [ "$snapshot_created" -eq 1 ] && [ "$status" -ne 0 ]; then
         if zfs list -H -o name -t snapshot "$snapshot" >/dev/null 2>&1; then
@@ -209,17 +178,23 @@ let
     trap recover EXIT
     trap 'exit 75' HUP INT TERM
 
-    stop_container webserver
+    stopped_webserver=1
+    timeout 150 systemctl stop "$webserver_unit" || fail_backup "webserver stop failed"
+    if timeout 10 systemctl is-active --quiet "$webserver_unit"; then
+      fail_backup "webserver remained active before dump"
+    fi
+
     PAPERLESS_MAINTENANCE_LOCK_HELD=1 \
       timeout --kill-after=30 900 ${logicalBackup}/bin/paperless-logical-backup
-    for component in tika gotenberg broker database; do
-      stop_container "$component"
+
+    stopped_deps=1
+    timeout 180 systemctl stop "$target" ${lib.escapeShellArgs dependencyUnits} || fail_backup "dependency stop failed"
+    for unit in ${lib.escapeShellArgs allUnits}; do
+      if timeout 10 systemctl is-active --quiet "$unit"; then
+        fail_backup "$unit remained active before snapshot"
+      fi
     done
-    owned_containers || fail_backup "stack changed before snapshot"
-    for component in "''${components[@]}"; do
-      [ "$(timeout 10 docker inspect --format '{{.State.Running}}' "''${ids[$component]}")" = false ] \
-        || fail_backup "container resumed before snapshot"
-    done
+
     snapshot_created=1
     zfs snapshot "$snapshot"
 
@@ -228,8 +203,9 @@ let
       exit 75
     fi
 
-    resume_containers || fail_backup "container resume failed"
-    owned_containers || fail_backup "stack changed after resume"
+    resume_stack || fail_backup "container resume failed"
+    stopped_deps=0
+    stopped_webserver=0
     PAPERLESS_MAINTENANCE_LOCK_HELD=1 \
       ${config.systemd.services.paperless-health-check.serviceConfig.ExecStart}
 
@@ -295,7 +271,7 @@ let
       exec 9>${maintenanceLock}
       flock 9
 
-      if ! systemctl is-active --quiet ${composeServiceName}.service; then
+      if ! systemctl is-active --quiet ${lib.escapeShellArg webserverUnit}; then
         echo "Paperless must be active before creating a portable export" >&2
         exit 69
       fi
@@ -365,8 +341,8 @@ in
 
     systemd.services.paperless-logical-backup = {
       description = "Create a validated Paperless PostgreSQL logical dump";
-      requires = [ "${composeServiceName}.service" ];
-      after = [ "${composeServiceName}.service" ];
+      requires = [ postgresUnit ];
+      after = [ postgresUnit ];
       unitConfig.RequiresMountsFor = cfg.stateDir;
       serviceConfig = {
         Type = "oneshot";
