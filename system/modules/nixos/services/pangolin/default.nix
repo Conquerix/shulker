@@ -215,7 +215,7 @@ with lib;
     };
     badgerVersion = mkOption {
       type = types.str;
-      default = "v1.4.1";
+      default = "v1.8.0";
       description = "Version of the fosrl/badger Traefik plugin.";
     };
   };
@@ -231,7 +231,7 @@ with lib;
 
     # Gerbil container
     virtualisation.oci-containers.containers."gerbil" = {
-      image = "docker.io/fosrl/gerbil:latest@sha256:431aaed724dab25e7b7b5519abd756a37401956cd4d1f9b696fedbb16f9e4ae6";
+      image = "docker.io/fosrl/gerbil:1.6.1@sha256:03f61662b13d711e2c5f54238deaafe898a718d72dcec38cf0041ad4b932d9d2";
       volumes = [ "${cfg.stateDir}/config:/var/config:rw" ];
       ports = [
         "51820:51820/udp"
@@ -268,7 +268,7 @@ with lib;
 
     # Pangolin container
     virtualisation.oci-containers.containers."pangolin" = {
-      image = "docker.io/fosrl/pangolin:ee-latest@sha256:664263615d0c9042d0d8e9927b7aae938cd1f9dcf524252167314656c9ed425b";
+      image = "docker.io/fosrl/pangolin:ee-1.28.3@sha256:be03171a2f79f0d925a389dd6169eb321fd99f3702d6b49c74f180253381ad82";
       volumes = [ "${cfg.stateDir}/config:/app/config:rw" ];
       log-driver = "journald";
       extraOptions = [

@@ -1,6 +1,7 @@
 # Guard host-level backup, SSH recovery, and service startup contracts.
 {
   inputs,
+  self,
   system,
   pkgs,
   wardenConfig,
@@ -9,6 +10,13 @@
 }:
 
 let
+  shulkerConfig = self.nixosConfigurations.shulker.config;
+  pocketIdCfg = shulkerConfig.shulker.system.modules.pocket-id;
+  pocketIdContainer = shulkerConfig.virtualisation.oci-containers.containers."pocket-id";
+  pocketIdService = shulkerConfig.systemd.services."docker-pocket-id";
+  shulkerSqliteDbs = shulkerConfig.services.borgmatic.settings.sqlite_databases;
+  pangolinCfg = shulkerConfig.shulker.system.modules.pangolin;
+  shulkerContainers = shulkerConfig.virtualisation.oci-containers.containers;
   borgmaticService = services.borgmatic;
   borgmaticSourceDirectories = wardenConfig.shulker.system.modules.backup.dirs;
   immichConfigService = services."immich-config";
@@ -86,6 +94,53 @@ in
       immichConfigService.unitConfig.ConditionFileNotEmpty
       == wardenConfig.services.onepassword-secrets.secrets.immichEnv.path;
     pkgs.runCommand "immich-service-contract" { } ''
+      touch "$out"
+    '';
+
+  pocket-id-service-contract =
+    assert pocketIdCfg.enable;
+    assert pkgs.lib.hasInfix ":v3.0.0@sha256:" pocketIdContainer.image;
+    assert pocketIdContainer.user == "${toString pocketIdCfg.uid}:${toString pocketIdCfg.gid}";
+    assert !(builtins.hasAttr "PUID" pocketIdContainer.environment);
+    assert !(builtins.hasAttr "PGID" pocketIdContainer.environment);
+    assert !(builtins.hasAttr "EMAIL_ONE_TIME_ACCESS_AS_ADMIN_ENABLED" pocketIdContainer.environment);
+    assert !(builtins.hasAttr "EMAIL_LOGIN_NOTIFICATION_ENABLED" pocketIdContainer.environment);
+    assert !(builtins.hasAttr "EMAIL_API_KEY_EXPIRATION_ENABLED" pocketIdContainer.environment);
+    assert (pocketIdContainer.environment.SMTP_ENABLED or null) == "true";
+    assert builtins.elem "${pocketIdCfg.stateDir}/data:/app/data:rw" pocketIdContainer.volumes;
+    assert builtins.elem "${pocketIdCfg.cacheDir}:/app/cache:rw" pocketIdContainer.volumes;
+    assert builtins.elem "d ${pocketIdCfg.cacheDir} 0700 pocket-id pocket-id - -"
+      shulkerConfig.systemd.tmpfiles.rules;
+    assert builtins.elem pocketIdCfg.stateDir shulkerConfig.shulker.system.modules.backup.dirs;
+    assert !(builtins.elem pocketIdCfg.cacheDir shulkerConfig.shulker.system.modules.backup.dirs);
+    assert builtins.any (
+      db: db.name == "pocket-id-db" && db.path == "${pocketIdCfg.stateDir}/data/pocket-id.db"
+    ) shulkerSqliteDbs;
+    assert builtins.any (
+      db: db.name == "pocket-id-francis-db" && db.path == "${pocketIdCfg.stateDir}/data/francis.db"
+    ) shulkerSqliteDbs;
+    assert builtins.elem "opnix-secrets.service" pocketIdService.requires;
+    assert builtins.elem "opnix-secrets.service" pocketIdService.after;
+    assert builtins.length (pocketIdService.unitConfig.ConditionFileNotEmpty or [ ]) == 3;
+    pkgs.runCommand "pocket-id-service-contract" { } ''
+      touch "$out"
+    '';
+
+  pangolin-service-contract =
+    assert pangolinCfg.enable;
+    assert pangolinCfg.badgerVersion == "v1.8.0";
+    assert pkgs.lib.hasInfix ":ee-1.28.3@sha256:" shulkerContainers.pangolin.image;
+    assert pkgs.lib.hasInfix ":1.6.1@sha256:" shulkerContainers.gerbil.image;
+    assert pkgs.lib.hasInfix "@sha256:" shulkerContainers.traefik.image;
+    assert builtins.elem "51820:51820/udp" shulkerContainers.gerbil.ports;
+    assert builtins.elem "21820:21820/udp" shulkerContainers.gerbil.ports;
+    assert builtins.elem "443:443/tcp" shulkerContainers.gerbil.ports;
+    assert builtins.elem "80:80/tcp" shulkerContainers.gerbil.ports;
+    assert builtins.elem pangolinCfg.stateDir shulkerConfig.shulker.system.modules.backup.dirs;
+    assert builtins.any (
+      db: db.name == "pangolin-db" && db.path == "${pangolinCfg.stateDir}/config/db/db.sqlite"
+    ) shulkerSqliteDbs;
+    pkgs.runCommand "pangolin-service-contract" { } ''
       touch "$out"
     '';
 
